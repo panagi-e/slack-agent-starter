@@ -81,3 +81,22 @@ test('the prompt says where history was left out', () => {
   const prompt = buildPrompt({ messages: [], history, historyLeftOut: 7, githubEnabled: false })
   assert.match(prompt, /first\n\[7 message\(s\) left out here\]\n<@U1>: newest/)
 })
+
+test("setThreadStatus puts one status on the thread's top message and takes the others off", async (t) => {
+  const { setThreadStatus, THREAD_STATUS_EMOJIS } = await import('../src/reactions.ts')
+  const calls: string[] = []
+  t.mock.method(globalThis, 'fetch', async (url: string, init: { body: URLSearchParams | string }) => {
+    const body = typeof init.body === 'string' ? new URLSearchParams(Object.entries(JSON.parse(init.body))) : init.body
+    calls.push(`${String(url).split('/').at(-1)} ${body.get('timestamp')} ${body.get('name')}`)
+    return new Response('{"ok":true}', { headers: { 'Content-Type': 'application/json' } })
+  })
+  const env = { SLACK_BOT_TOKEN: 'x' } as never
+  await setThreadStatus(env, 'C1', '1.0', '2.0', 'question')
+  assert.ok(calls.includes('reactions.add 1.0 question'))
+  for (const e of THREAD_STATUS_EMOJIS.filter((e) => e !== 'question')) assert.ok(calls.includes(`reactions.remove 1.0 ${e}`))
+  assert.equal(calls.length, THREAD_STATUS_EMOJIS.length)
+
+  calls.length = 0
+  await setThreadStatus(env, 'C1', '1.0', '1.0', 'eyes')
+  assert.equal(calls.length, 0, 'the top message is the turn message: its own reaction already says it')
+})
