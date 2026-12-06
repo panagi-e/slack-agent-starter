@@ -7,6 +7,7 @@ import { test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
   cleanActivity,
+  endsWithQuestion,
   followUrl,
   formatElapsed,
   MAX_ACTIVITY_CHARS,
@@ -142,4 +143,21 @@ test('an unchanged status is re-sent once a minute, a changed one at once', () =
   assert.equal(progress.shouldSendStatus({ changed: true, lastSentAt: 1000, now: 1001 }), true)
   assert.equal(progress.shouldSendStatus({ changed: false, lastSentAt: 1000, now: 1001 }), false)
   assert.equal(progress.shouldSendStatus({ changed: false, lastSentAt: 0, now: progress.RESEND_MS }), true)
+})
+
+test('endsWithQuestion: a reply that hands back to the person', () => {
+  assert.equal(endsWithQuestion('Fixed the build.\n\nWant me to open a PR?'), true)
+  assert.equal(endsWithQuestion('Which repo do you mean, `api` or `web`?'), true)
+  assert.equal(endsWithQuestion('Two options:\n- A\n- B\n\nWhich one should I go with? Happy either way.'), true)
+  assert.equal(endsWithQuestion('Should I deploy it?**'), true)
+})
+
+test('endsWithQuestion: a finished answer, even with a ? somewhere', () => {
+  assert.equal(endsWithQuestion('Done. PR: https://github.com/o/r/pull/1?tab=files'), false)
+  assert.equal(endsWithQuestion('Why did it fail? The token expired.\n\nI renewed it and the run passed.'), false)
+  assert.equal(endsWithQuestion('The regex is `a?b`.'), false)
+  assert.equal(endsWithQuestion('```\nwhat?\n```'), false)
+  assert.equal(endsWithQuestion('> can you fix it?\n\nFixed.'), false)
+  assert.equal(endsWithQuestion('See <https://x.y/?q=1|the doc>.'), false)
+  assert.equal(endsWithQuestion(''), false)
 })

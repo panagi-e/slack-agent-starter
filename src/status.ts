@@ -134,3 +134,22 @@ export function parseStopClick(payload: unknown): StopClick | null {
   const responseUrl = p.response_url?.startsWith('https://hooks.slack.com/') ? p.response_url : undefined
   return { channel, threadTs, messageTs, turnId: action.value.slice(0, 100), user: p.user.id, responseUrl }
 }
+
+/**
+ * Whether a reply ends by asking the person something, so the thread shows ❓ ("over to you")
+ * instead of ✅ ("done"). Only the last paragraph counts, with code, links and quoted text taken
+ * out, so a `?` in a URL, a regex or a quote does not trip it.
+ */
+export function endsWithQuestion(text: string): boolean {
+  const prose = text
+    .replace(/```[\s\S]*?```/g, '\n\n')
+    .replace(/`[^`\n]*`/g, '')
+    .replace(/<[^>\n]*>/g, '')
+    .replace(/https?:\/\/\S+/g, '')
+    .split('\n')
+    .filter((line) => !/^\s*>/.test(line))
+    .join('\n')
+  const paragraphs = prose.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean)
+  const last = paragraphs.at(-1) ?? ''
+  return /\?(?=[\s*_~)"'’”]*(\s|$))/.test(last)
+}

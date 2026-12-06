@@ -18,13 +18,13 @@ import { createRoutine, deleteRoutine, listRoutines, setRoutineStatus } from './
 import { checkRoutineAction, checkTimezone, routineView } from './routines.ts'
 import { checkSearch, normalise, publicOnly, resultsOf, searchArgs, searchErrorHint } from './search.ts'
 import { channelInfo, createCanvas, deleteMessage, fileInfo, postInChannel, postInThread, postMessage, react, slackApi, updateMessage, uploadToThread, userTimezone, verifySlackSignature } from './slack.ts'
-import { followUrl, parseStopClick, statusBlocks, statusLine } from './status.ts'
+import { endsWithQuestion, followUrl, parseStopClick, statusBlocks, statusLine } from './status.ts'
 import { threadStub } from './thread-state.ts'
 import { checkTranscriptSize, transcriptKey } from './transcripts.ts'
 import { checkLiveEntries } from './live.ts'
 import { publishHome, uiRoute } from './ui-routes.ts'
 import { uiOrigin } from './ui.ts'
-import { DONE_EMOJI, FAILED_EMOJI, MIDTURN_EMOJI, QUEUED_EMOJI, runTurnJob, STOPPED_EMOJI, WORKING_EMOJI, type TurnJob } from './turn.ts'
+import { DONE_EMOJI, FAILED_EMOJI, MIDTURN_EMOJI, QUESTION_EMOJI, QUEUED_EMOJI, runTurnJob, STOPPED_EMOJI, WORKING_EMOJI, type TurnJob } from './turn.ts'
 
 export { ThreadState } from './thread-state.ts'
 
@@ -257,7 +257,8 @@ async function sandboxCallback(request: Request, env: Env) {
   }
   // AFTER the answer, never before: deleting first would show a finished turn with no answer.
   if (claim.statusTs) await deleteMessage(env, channel, claim.statusTs)
-  await react(env, channel, lastTs, body.ok ? DONE_EMOJI : stopped ? STOPPED_EMOJI : FAILED_EMOJI, WORKING_EMOJI)
+  const doneEmoji = endsWithQuestion(text) ? QUESTION_EMOJI : DONE_EMOJI
+  await react(env, channel, lastTs, body.ok ? doneEmoji : stopped ? STOPPED_EMOJI : FAILED_EMOJI, WORKING_EMOJI)
   // Follow-ups this answer covered get no reply of their own, just the tick.
   await Promise.all(claim.folded.map((m) => react(env, channel, m.ts, DONE_EMOJI, MIDTURN_EMOJI)))
   console.log(`turn ${turnId} delivered ok=${body.ok} cost=${body.costUsd ?? '?'}`)

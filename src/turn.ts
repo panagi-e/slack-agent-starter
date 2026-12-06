@@ -21,6 +21,8 @@ export interface TurnJob {
 
 export const WORKING_EMOJI = 'eyes'
 export const DONE_EMOJI = 'white_check_mark'
+/** The reply ends with a question for the person: over to them (src/status.ts endsWithQuestion). */
+export const QUESTION_EMOJI = 'question'
 export const FAILED_EMOJI = 'x'
 export const QUEUED_EMOJI = 'hourglass_flowing_sand'
 export const STOPPED_EMOJI = 'octagonal_sign'
