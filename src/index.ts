@@ -24,7 +24,7 @@ import { checkTranscriptSize, transcriptKey } from './transcripts.ts'
 import { checkLiveEntries } from './live.ts'
 import { publishHome, uiRoute } from './ui-routes.ts'
 import { uiOrigin } from './ui.ts'
-import { DONE_EMOJI, FAILED_EMOJI, MIDTURN_EMOJI, QUESTION_EMOJI, QUEUED_EMOJI, runTurnJob, STOPPED_EMOJI, WORKING_EMOJI, type TurnJob } from './turn.ts'
+import { DONE_EMOJI, FAILED_EMOJI, MIDTURN_EMOJI, QUESTION_EMOJI, QUEUED_EMOJI, runTurnJob, setThreadStatus, STOPPED_EMOJI, WORKING_EMOJI, type TurnJob } from './turn.ts'
 
 export { ThreadState } from './thread-state.ts'
 
@@ -258,7 +258,9 @@ async function sandboxCallback(request: Request, env: Env) {
   // AFTER the answer, never before: deleting first would show a finished turn with no answer.
   if (claim.statusTs) await deleteMessage(env, channel, claim.statusTs)
   const doneEmoji = endsWithQuestion(text) ? QUESTION_EMOJI : DONE_EMOJI
-  await react(env, channel, lastTs, body.ok ? doneEmoji : stopped ? STOPPED_EMOJI : FAILED_EMOJI, WORKING_EMOJI)
+  const finalEmoji = body.ok ? doneEmoji : stopped ? STOPPED_EMOJI : FAILED_EMOJI
+  await react(env, channel, lastTs, finalEmoji, WORKING_EMOJI)
+  await setThreadStatus(env, channel, threadTs, lastTs, finalEmoji)
   // Follow-ups this answer covered get no reply of their own, just the tick.
   await Promise.all(claim.folded.map((m) => react(env, channel, m.ts, DONE_EMOJI, MIDTURN_EMOJI)))
   console.log(`turn ${turnId} delivered ok=${body.ok} cost=${body.costUsd ?? '?'}`)

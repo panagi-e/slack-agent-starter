@@ -19,15 +19,9 @@ export interface TurnJob {
   turn: Turn
 }
 
-export const WORKING_EMOJI = 'eyes'
-export const DONE_EMOJI = 'white_check_mark'
-/** The reply ends with a question for the person: over to them (src/status.ts endsWithQuestion). */
-export const QUESTION_EMOJI = 'question'
-export const FAILED_EMOJI = 'x'
-export const QUEUED_EMOJI = 'hourglass_flowing_sand'
-export const STOPPED_EMOJI = 'octagonal_sign'
-/** A follow-up handed to the running turn (src/thread.ts rule 7), in place of the hourglass. */
-export const MIDTURN_EMOJI = 'incoming_envelope'
+// The status reactions live in src/reactions.ts, which tests can load (this file cannot).
+import { FAILED_EMOJI, MIDTURN_EMOJI, QUEUED_EMOJI, setThreadStatus, WORKING_EMOJI } from './reactions.ts'
+export * from './reactions.ts'
 
 /** How long the reply token outlives the turn limit, for a slow last upload. */
 const TOKEN_GRACE_MS = 10 * 60_000
@@ -45,6 +39,7 @@ export async function runTurnJob(env: Env, job: TurnJob, attempt: number, maxAtt
   const lastTs = turn.messages.at(-1)!.ts
   try {
     await react(env, channel, lastTs, WORKING_EMOJI)
+    await setThreadStatus(env, channel, threadTs, lastTs, WORKING_EMOJI)
     // Messages that waited for this turn wore an hourglass, or an envelope if the last turn was
     // handed them but did not answer them (rule 7); they are being read now.
     await Promise.all(
@@ -124,6 +119,7 @@ export async function runTurnJob(env: Env, job: TurnJob, attempt: number, maxAtt
     console.error(`turn ${turn.turnId} could not start:`, err)
     await postInThread(env, channel, threadTs, `:x: I could not start: ${(err as Error).message}`).catch(() => {})
     await react(env, channel, lastTs, FAILED_EMOJI, WORKING_EMOJI)
+    await setThreadStatus(env, channel, threadTs, lastTs, FAILED_EMOJI)
     // Free the thread, and start the next turn if messages arrived meanwhile.
     const done = await threadStub(env, channel, threadTs).finish(turn.turnId)
     if (done.accepted && done.statusTs) await deleteMessage(env, channel, done.statusTs)
