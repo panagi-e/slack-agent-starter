@@ -13,7 +13,8 @@ What it does:
 - **Threads are conversations.** Each Slack thread gets its own sandbox and Claude session. A
   follow-up sent while it works reaches Claude at its next step (📨), and the one reply covers both.
 - **You see it work.** A status message says what Claude is doing, with a **Stop** button and a
-  **Follow along** link to the live transcript.
+  **Follow along** link to the live transcript. When it finishes, your message gets ✅, or ❓ if
+  the reply ends by asking you something.
 - **Files both ways.** Files you drop in the thread reach Claude; Claude can post files and canvases back.
 - **Workspace search**, public channels only.
 - **Pick the model** per thread (`!model opus|sonnet|haiku`) or per channel.
