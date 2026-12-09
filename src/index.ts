@@ -12,7 +12,7 @@ import { parseModelCommand } from './models.ts'
 import { appBotLogin, getPull, parseRepo } from './github.ts'
 import { checkFollowAction, followRefusal, prName } from './pr-follow.ts'
 import { githubWebhook, sweepPrFollows } from './pr-follow-fire.ts'
-import { followPr, unfollowPr } from './pr-follow-store.ts'
+import { followPr, threadHasActiveFollow, unfollowPr } from './pr-follow-store.ts'
 import { sweepRoutines } from './routine-fire.ts'
 import { createRoutine, deleteRoutine, listRoutines, setRoutineStatus } from './routine-store.ts'
 import { checkRoutineAction, checkTimezone, routineView } from './routines.ts'
@@ -24,7 +24,7 @@ import { checkTranscriptSize, transcriptKey } from './transcripts.ts'
 import { checkLiveEntries } from './live.ts'
 import { publishHome, uiRoute } from './ui-routes.ts'
 import { uiOrigin } from './ui.ts'
-import { DONE_EMOJI, FAILED_EMOJI, MIDTURN_EMOJI, QUESTION_EMOJI, QUEUED_EMOJI, runTurnJob, setThreadStatus, STOPPED_EMOJI, WORKING_EMOJI, type TurnJob } from './turn.ts'
+import { DONE_EMOJI, FAILED_EMOJI, MIDTURN_EMOJI, QUESTION_EMOJI, QUEUED_EMOJI, runTurnJob, setThreadStatus, STOPPED_EMOJI, threadStatusEmoji, WORKING_EMOJI, type TurnJob } from './turn.ts'
 
 export { ThreadState } from './thread-state.ts'
 
@@ -259,8 +259,12 @@ async function sandboxCallback(request: Request, env: Env) {
   if (claim.statusTs) await deleteMessage(env, channel, claim.statusTs)
   const doneEmoji = endsWithQuestion(text) ? QUESTION_EMOJI : DONE_EMOJI
   const finalEmoji = body.ok ? doneEmoji : stopped ? STOPPED_EMOJI : FAILED_EMOJI
-  await react(env, channel, lastTs, finalEmoji, WORKING_EMOJI)
-  await setThreadStatus(env, channel, threadTs, lastTs, finalEmoji)
+  // The thread's top message is ✅ only when nothing is left open in it, like a PR still to merge.
+  const openWork = finalEmoji === DONE_EMOJI && (await threadHasActiveFollow(env, { channel, threadTs }).catch(() => false))
+  const threadEmoji = threadStatusEmoji(finalEmoji, openWork)
+  // When the turn's message IS the top message, it wears the thread's status.
+  await react(env, channel, lastTs, lastTs === threadTs ? threadEmoji : finalEmoji, WORKING_EMOJI)
+  await setThreadStatus(env, channel, threadTs, lastTs, threadEmoji)
   // Follow-ups this answer covered get no reply of their own, just the tick.
   await Promise.all(claim.folded.map((m) => react(env, channel, m.ts, DONE_EMOJI, MIDTURN_EMOJI)))
   console.log(`turn ${turnId} delivered ok=${body.ok} cost=${body.costUsd ?? '?'}`)
