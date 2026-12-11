@@ -26,5 +26,9 @@
     "@types/node": "26.6.5",
     "typescript": "7.0.2",
     "wrangler": "4.152.0"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true,
+    "workerd@1.20261019.1": true
   }
 }

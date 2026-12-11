@@ -180,3 +180,14 @@ test('an empty memory repo gets a sentence saying what to do', async () => {
   const { fetchImpl } = fakeGitHub({}, { empty: true })
   await assert.rejects(pullMemory(env, 'CHANNELA', fetchImpl), /no commits yet. Add a README/)
 })
+
+test('GitHub calls never pass the repo object as fetch\'s `this` (Workers throws "Illegal invocation")', async () => {
+  const { fetchImpl } = fakeGitHub({ 'README.md': 'hi', 'CHANNELA/MEMORY.md': 'x\n' })
+  // Like the Workers runtime's fetch: refuses to run when called as a method of another object.
+  const strictFetch = function (this: unknown, input: RequestInfo | URL, init?: RequestInit) {
+    if (this !== undefined && this !== globalThis) throw new TypeError('Illegal invocation')
+    return fetchImpl(input, init)
+  } as typeof fetch
+  const files = await pullMemory(env, 'CHANNELA', strictFetch)
+  assert.deepEqual(files.map((f) => f.path), ['MEMORY.md'])
+})
