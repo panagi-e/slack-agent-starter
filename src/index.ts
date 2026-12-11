@@ -14,8 +14,11 @@ import { checkFollowAction, followRefusal, prName } from './pr-follow.ts'
 import { githubWebhook, sweepPrFollows } from './pr-follow-fire.ts'
 import { followPr, threadHasActiveFollow, unfollowPr } from './pr-follow-store.ts'
 import { sweepRoutines } from './routine-fire.ts'
+import { sweepWakes } from './wake-fire.ts'
+import { cancelWake, createWake, pendingWakes } from './wake-store.ts'
+import { checkDue, checkWakeAction, MAX_PENDING, resolveWhen, wakeView } from './wakes.ts'
 import { createRoutine, deleteRoutine, listRoutines, setRoutineStatus } from './routine-store.ts'
-import { checkRoutineAction, checkTimezone, findSameRoutine, parseCron, previewRuns, routineView } from './routines.ts'
+import { checkRoutineAction, checkTimezone, findSameRoutine, formatRunTime, parseCron, previewRuns, routineView } from './routines.ts'
 import { checkSearch, normalise, publicOnly, resultsOf, searchArgs, searchErrorHint } from './search.ts'
 import { channelInfo, createCanvas, deleteMessage, fileInfo, postInChannel, postInThread, postMessage, react, slackApi, updateMessage, uploadToThread, userTimezone, verifySlackSignature } from './slack.ts'
 import { endsWithQuestion, followUrl, parseStopClick, statusBlocks, statusLine } from './status.ts'
@@ -54,6 +57,8 @@ export { ThreadState } from './thread-state.ts'
  *   GET|POST /ui/*          The web UI and its API, behind Cloudflare Access: transcripts (R2 backups
  *                           and the live turn), routines, channel settings (src/ui-routes.ts).
  *   queue                   Starts a turn in a sandbox (src/turn.ts).
+ *   POST /sandbox/wakes     Claude setting, listing or cancelling one-off wakes for ITS thread
+ *                           (src/wakes.ts), same tools token.
  *   scheduled               The Cron Trigger, every minute: fires due routines (src/routine-fire.ts)
  *                           and wakes the threads of followed PRs (src/pr-follow-fire.ts).
  *
@@ -74,6 +79,7 @@ export default {
     if (request.method === 'POST' && url.pathname === '/sandbox/canvas') return sandboxCanvas(request, env)
     if (request.method === 'POST' && url.pathname === '/sandbox/search') return sandboxSearch(request, env)
     if (request.method === 'POST' && url.pathname === '/sandbox/routines') return sandboxRoutines(request, env)
+    if (request.method === 'POST' && url.pathname === '/sandbox/wakes') return sandboxWakes(request, env)
     if (request.method === 'POST' && url.pathname === '/sandbox/follow-pr') return sandboxFollowPr(request, env)
     if (request.method === 'POST' && url.pathname === '/sandbox/code-channel') return sandboxCodeChannel(request, env)
     if (request.method === 'POST' && url.pathname === '/github/webhook') return githubWebhook(request, env)
@@ -96,7 +102,7 @@ export default {
 
   async scheduled(_controller: ScheduledController, env: Env) {
     // Each sweep catches its own errors, so one never stops the other.
-    await Promise.allSettled([sweepRoutines(env), sweepPrFollows(env)])
+    await Promise.allSettled([sweepRoutines(env), sweepPrFollows(env), sweepWakes(env)])
   },
 } satisfies ExportedHandler<Env, TurnJob>
 
@@ -260,7 +266,10 @@ async function sandboxCallback(request: Request, env: Env) {
   const doneEmoji = endsWithQuestion(text) ? QUESTION_EMOJI : DONE_EMOJI
   const finalEmoji = body.ok ? doneEmoji : stopped ? STOPPED_EMOJI : FAILED_EMOJI
   // The thread's top message is ✅ only when nothing is left open in it, like a PR still to merge.
-  const openWork = finalEmoji === DONE_EMOJI && (await threadHasActiveFollow(env, { channel, threadTs }).catch(() => false))
+  const openWork =
+    finalEmoji === DONE_EMOJI &&
+    ((await threadHasActiveFollow(env, { channel, threadTs }).catch(() => false)) ||
+      (await pendingWakes(env, { channel, threadTs }).then((w) => w.length > 0).catch(() => false)))
   const threadEmoji = threadStatusEmoji(finalEmoji, openWork)
   // When the turn's message IS the top message, it wears the thread's status.
   await react(env, channel, lastTs, lastTs === threadTs ? threadEmoji : finalEmoji, WORKING_EMOJI)
@@ -544,6 +553,54 @@ async function sandboxRoutines(request: Request, env: Env) {
   const routine = await setRoutineStatus(env, channel, action.id, action.action === 'pause' ? 'paused' : 'active')
   if (!routine) return Response.json({ ok: false, error: `no routine ${action.id} in this channel` }, { status: 404 })
   return Response.json({ ok: true, routine })
+}
+
+/**
+ * One-off wakes for Claude (box/tools.mjs wake), src/wakes.ts. The thread comes from the token, so
+ * a turn can only set, list or cancel its own thread's wakes (rule 1). Times are read in the
+ * person's Slack time zone unless --tz says otherwise.
+ */
+async function sandboxWakes(request: Request, env: Env) {
+  const body = (await request.json().catch(() => null)) as { turnId?: string } | null
+  const token = request.headers.get('authorization')?.replace(/^Bearer\s+/i, '')
+  const verified = await verifyCallbackToken(env.CALLBACK_SECRET, token, body?.turnId ?? '', Date.now(), 'tools')
+  if (!verified.ok) return Response.json({ ok: false, error: verified.reason }, { status: 401 })
+
+  const checked = checkWakeAction(body)
+  if (!checked.ok) return Response.json({ ok: false, error: checked.error }, { status: 400 })
+
+  const { channel, threadTs, turnId } = verified.claims
+  const thread = { channel, threadTs }
+  const view = await threadStub(env, channel, threadTs).authorView(turnId)
+  if (!view.running) return Response.json({ ok: false, error: 'this turn is over' }, { status: 409 })
+
+  const action = checked.value
+  let timezone = action.action === 'create' ? action.timezone : undefined
+  if (!timezone && view.author) {
+    const tz = checkTimezone(await userTimezone(env, view.author))
+    if (tz.ok) timezone = tz.value
+  }
+  const tz = timezone ?? 'UTC'
+
+  if (action.action === 'list') return Response.json({ ok: true, wakes: (await pendingWakes(env, thread)).map((w) => wakeView(w, tz)) })
+  if (action.action === 'cancel') {
+    if (!(await cancelWake(env, thread, action.id))) return Response.json({ ok: false, error: `no pending wake ${action.id} in this thread` }, { status: 404 })
+    return Response.json({ ok: true })
+  }
+
+  const now = Date.now()
+  const when = resolveWhen(action, tz, now)
+  if (!when.ok) return Response.json({ ok: false, error: when.error }, { status: 400 })
+  const due = checkDue(when.value, now)
+  if (!due.ok) return Response.json({ ok: false, error: due.error }, { status: 400 })
+  if (action.dryRun) return Response.json({ ok: true, dryRun: true, due: formatRunTime(due.value, tz), dueAt: due.value })
+  const pending = await pendingWakes(env, thread)
+  if (pending.length >= MAX_PENDING) {
+    return Response.json({ ok: false, error: `this thread already has ${MAX_PENDING} pending wakes`, hint: 'Cancel one with `wake cancel <id>` first.' }, { status: 409 })
+  }
+  const wake = await createWake(env, { channel, threadTs, origin: url(request), note: action.note, createdBy: view.author ?? null, dueAt: due.value }, now)
+  console.log(`turn ${turnId} set wake ${wake.id} for ${new Date(wake.due_at).toISOString()}`)
+  return Response.json({ ok: true, wake: wakeView(wake, tz) })
 }
 
 /**

@@ -6,6 +6,7 @@ import { githubMissing, mintTurnToken } from './github.ts'
 import { buildPrompt, sessionIdFor, type OpenWork } from './prompt.ts'
 import { threadFollows } from './pr-follow-store.ts'
 import { listRoutines } from './routine-store.ts'
+import { pendingWakes } from './wake-store.ts'
 import { modelId } from './models.ts'
 import { launchTurn } from './sandbox.ts'
 import { deleteMessage, postInThread, postMessage, react, threadHistory } from './slack.ts'
@@ -159,8 +160,16 @@ async function postStatus(env: Env, job: TurnJob) {
 /** What is open for this thread. A nicety: a database error costs the prompt these lines, not the turn. */
 async function openWork(env: Env, channel: string, threadTs: string): Promise<OpenWork | undefined> {
   try {
-    const [prs, routines] = await Promise.all([threadFollows(env, { channel, threadTs }), listRoutines(env, channel)])
-    return { prs, activeRoutines: routines.filter((r) => r.status === 'active').length }
+    const [prs, routines, wakes] = await Promise.all([
+      threadFollows(env, { channel, threadTs }),
+      listRoutines(env, channel),
+      pendingWakes(env, { channel, threadTs }),
+    ])
+    return {
+      prs,
+      activeRoutines: routines.filter((r) => r.status === 'active').length,
+      wakes: wakes.map((w) => ({ id: w.id, dueAt: w.due_at, note: w.note })),
+    }
   } catch (err) {
     console.warn('could not read the thread\'s open work:', (err as Error).message)
     return undefined

@@ -6,6 +6,7 @@
 //   node ~/.agent/tools.mjs search "<question or words>" [--limit 10]
 //   node ~/.agent/tools.mjs routine create --cron "0 9 * * 1" [--tz Europe/London] [--model sonnet] --prompt "What to do"
 //   node ~/.agent/tools.mjs routine list | pause <id> | resume <id> | delete <id>
+//   node ~/.agent/tools.mjs wake create (--in 2h | --at 15:00) --note "…" [--tz Area/City] [--dry-run] | list | cancel <id>
 //   node ~/.agent/tools.mjs follow-pr <PR link> | unfollow-pr <PR link>
 //   node ~/.agent/tools.mjs code-channel create "<name>" | post <C…> "<text>" | status <C…> <status>
 //   node ~/.agent/tools.mjs code-channel view <C…> <file> [--type html|diff|block_kit] [--name "Tab"] [--key k]
@@ -15,6 +16,8 @@
 // code-channel drives a Slack code channel (beta). There is no delete. A turn inside a code channel
 // cannot open another one. If Slack says the feature is off, the thread is told once and the
 // command says to keep working in the thread (src/code-channels.ts).
+//
+// wake makes THIS thread come back once, at a time, with Claude's note (src/wakes.ts).
 //
 // follow-pr makes GitHub wake THIS thread when the PR's CI fails or a person reviews or comments on
 // it, until it is merged or closed. Only PRs this bot opened can be followed (src/pr-follow.ts).
@@ -41,6 +44,8 @@ export const USAGE = [
   '  node ~/.agent/tools.mjs routine create --cron "0 9 * * 1" [--tz Europe/London] [--model sonnet] --prompt "What to do" [--dry-run]',
   '  node ~/.agent/tools.mjs routine list',
   '  node ~/.agent/tools.mjs routine pause|resume|delete <id>',
+  '  node ~/.agent/tools.mjs wake create (--in 2h | --at 15:00) --note "What to do then" [--tz Europe/London] [--dry-run]',
+  '  node ~/.agent/tools.mjs wake list | cancel <id>',
   '  node ~/.agent/tools.mjs follow-pr <PR link>',
   '  node ~/.agent/tools.mjs unfollow-pr <PR link>',
   '  node ~/.agent/tools.mjs code-channel create "<name>"',
@@ -80,6 +85,13 @@ export const HELP = {
     'so write the prompt to stand on its own. Creating the same routine twice returns the first one.',
     '--dry-run shows the next runs and runs per week without saving: use it when unsure of a cron, or before anything more often than hourly.',
     'Example: node ~/.agent/tools.mjs routine create --cron "0 9 * * 1-5" --tz Europe/London --prompt "Check open PRs in owner/repo and list stale ones"',
+  ],
+  wake: [
+    'wake create (--in 2h | --at 15:00 | --at "2026-12-12 09:00") --note "What to do then" [--tz Area/City] [--dry-run]',
+    'wake list | cancel <id>',
+    'Use when: you need to come back to THIS thread later, once (a deploy, a job, a promise to check). The note is for',
+    'your future self: write what to check and what to reply. For something that repeats, make a routine. At most 10 pending.',
+    'Example: node ~/.agent/tools.mjs wake create --in 2h --note "Check the deploy of owner/repo finished; reply with its status"',
   ],
   'follow-pr': [
     'follow-pr <PR link> | unfollow-pr <PR link>',
@@ -187,6 +199,42 @@ export function viewFrom(cmd, fileText) {
   return view
 }
 
+const WAKE_FLAGS = { '--in': 'in', '--at': 'at', '--note': 'note', '--tz': 'timezone' }
+
+/** `wake <action> ...`: the Worker reads the time and checks the limits. */
+function parseWake(rest) {
+  const [action, ...args] = rest
+  if (!['create', 'list', 'cancel'].includes(action)) {
+    return { error: action ? `unknown wake action ${action}; the actions are create, list and cancel` : 'wake needs an action: create, list or cancel' }
+  }
+  const flags = {}
+  const positional = []
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--dry-run' && action === 'create') {
+      flags.dryRun = true
+      continue
+    }
+    const name = WAKE_FLAGS[args[i]]
+    if (name && action === 'create') {
+      if (i + 1 >= args.length) return { error: `${args[i]} needs a value` }
+      flags[name] = args[++i]
+    } else if (args[i].startsWith('--')) {
+      return { error: `unknown option ${args[i]} for wake ${action}` }
+    } else {
+      positional.push(args[i])
+    }
+  }
+  if (action === 'create') {
+    if (positional.length) return { error: 'wake create takes only --in or --at, --note, --tz and --dry-run; quote each value' }
+    if (Boolean(flags.in) === Boolean(flags.at)) return { error: 'wake create needs one of --in (such as 2h) or --at (such as 15:00)' }
+    if (!flags.note?.trim()) return { error: 'wake create needs --note: what to do when it fires' }
+    return { command: 'wake', action, ...flags }
+  }
+  if (action === 'list') return positional.length ? { error: 'wake list takes nothing else' } : { command: 'wake', action }
+  if (positional.length !== 1) return { error: 'wake cancel takes one wake id' }
+  return { command: 'wake', action, id: positional[0] }
+}
+
 const ROUTINE_FLAGS = { '--cron': 'cron', '--tz': 'timezone', '--model': 'model', '--prompt': 'prompt' }
 
 /** `routine <action> ...`: the Worker checks the cron, the time zone and the model. */
@@ -245,6 +293,7 @@ function parseCommand(argv) {
   const [command, ...rest] = argv
   if (command === 'routine') return parseRoutine(rest)
   if (command === 'code-channel') return parseCodeChannel(rest)
+  if (command === 'wake') return parseWake(rest)
   if (command === 'follow-pr' || command === 'unfollow-pr') {
     // The Worker checks the link; here only its shape.
     if (rest.length !== 1 || rest[0].startsWith('--')) return { error: `${command} takes one PR link, such as https://github.com/owner/repo/pull/12` }
@@ -357,6 +406,18 @@ export async function run(cmd, { env = process.env, fetchImpl = fetch } = {}) {
     return cmd.action === 'pause' ? `Paused routine ${r.id}.` : `Resumed routine ${r.id}. Next run: ${r.nextRun ?? 'never'}.`
   }
 
+  if (cmd.command === 'wake') {
+    const { command, json, ...fields } = cmd
+    const res = await fetchImpl(new URL('/sandbox/wakes', env.AGENT_API_URL), {
+      method: 'POST',
+      headers: { ...auth, 'content-type': 'application/json' },
+      body: JSON.stringify({ turnId: env.TURN_ID, ...fields }),
+    })
+    const out = await answer(res)
+    if (cmd.json) return asJson(out)
+    return wakeLine(cmd.action, out, cmd.id)
+  }
+
   if (cmd.command === 'follow-pr' || cmd.command === 'unfollow-pr') {
     const action = cmd.command === 'follow-pr' ? 'follow' : 'unfollow'
     const res = await fetchImpl(new URL('/sandbox/follow-pr', env.AGENT_API_URL), {
@@ -429,6 +490,19 @@ export function formatRoutines(routines) {
     lines.push(`  ${prompt.length > 200 ? `${prompt.slice(0, 200)}…` : prompt}`, '')
   }
   return lines.join('\n').trimEnd()
+}
+
+/** What Claude reads after a wake action worked. */
+export function wakeLine(action, out, id) {
+  if (action === 'cancel') return `Cancelled wake ${id}. It will not fire.`
+  if (action === 'list') {
+    const wakes = Array.isArray(out.wakes) ? out.wakes : []
+    if (!wakes.length) return 'This thread has no pending wakes.'
+    return [`${wakes.length} pending wake(s) in this thread:`, ...wakes.map((w) => `${w.id} · ${w.due} · ${String(w.note ?? '').slice(0, 200)}`)].join('\n')
+  }
+  if (out.dryRun) return `Dry run, nothing saved: it would fire ${out.due}. Run it again without --dry-run to set it.`
+  const w = out.wake ?? {}
+  return `Set wake ${w.id} for ${w.due}. This thread wakes then with your note. Tell the person when you will be back; \`wake cancel ${w.id}\` stops it.`
 }
 
 /** What Claude reads after a code-channel action worked. */

@@ -53,6 +53,8 @@ export function buildPrompt(opts: {
 export interface OpenWork {
   prs: { url: string; title: string | null }[]
   activeRoutines: number
+  /** This thread's pending wakes, soonest first. */
+  wakes?: { id: string; dueAt: number; note: string }[]
 }
 
 /** The thread's open work as prompt lines. A PR title is GitHub's text: one line, capped. */
@@ -62,6 +64,10 @@ export function openLines(open?: OpenWork): string[] {
   for (const pr of open.prs) {
     const title = pr.title ? ` (${pr.title.replace(/\s+/g, ' ').slice(0, 120)})` : ''
     lines.push(`This thread follows ${pr.url}${title}: GitHub wakes it for failed checks, reviews and comments.`)
+  }
+  for (const w of open.wakes ?? []) {
+    const note = w.note.replace(/\s+/g, ' ')
+    lines.push(`You set wake ${w.id} for ${new Date(w.dueAt).toISOString()}: "${note.length > 120 ? `${note.slice(0, 120)}…` : note}".`)
   }
   if (open.activeRoutines) {
     lines.push(`This channel has ${open.activeRoutines} active routine(s); \`node ~/.agent/tools.mjs routine list\` shows them.`)

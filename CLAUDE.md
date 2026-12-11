@@ -17,10 +17,10 @@ paste a secret into the chat; secrets go in `.env.setup`.
 - D1 tables are made by numbered SQL files in `migrations/`; add a new file, never edit an applied
   one. `npm run setup` applies them. Query through `src/db.ts`, always with bound `?` values.
 - Every sandbox-to-Worker door (`/sandbox/callback`, `/sandbox/transcript`, `/sandbox/progress`,
-  `/sandbox/memory`, `/sandbox/upload`, `/sandbox/canvas`, `/sandbox/search`, `/sandbox/routines`, `/sandbox/follow-pr`, `/sandbox/code-channel`, `/sandbox/file`) checks a signed token and builds every key,
+  `/sandbox/memory`, `/sandbox/upload`, `/sandbox/canvas`, `/sandbox/search`, `/sandbox/routines`, `/sandbox/wakes`, `/sandbox/follow-pr`, `/sandbox/code-channel`, `/sandbox/file`) checks a signed token and builds every key,
   channel and thread from the token's claims, never from the request body. Each token purpose signs
   with its own key (`src/callback-token.ts`): `reply` (the runner's; kept out of Claude's env, but Claude shares its uid and sudo, so it is no wall: a transcript backup is write-once for that reason),
-  `tools` (Claude's, for upload, canvas, search, routines, follow-pr and code-channel), `file` (one grant per Slack file, `src/files.ts`). Text a sandbox sends for Slack is capped and escaped (`src/status.ts`).
+  `tools` (Claude's, for upload, canvas, search, routines, wakes, follow-pr and code-channel), `file` (one grant per Slack file, `src/files.ts`). Text a sandbox sends for Slack is capped and escaped (`src/status.ts`).
 - Slack's own routes (`/slack/events`, `/slack/interactive`) check the signing secret before reading
   the body. The Stop button only marks the turn (rule 6 in `src/thread.ts`); the sandbox ends it.
 - Never put the Slack bot token, the signing secret, `CALLBACK_SECRET` or `GITHUB_WEBHOOK_SECRET` into a sandbox
@@ -64,6 +64,14 @@ paste a secret into the chat; secrets go in `.env.setup`.
   and starts its turn through the thread's Durable Object (`acceptRoutineRun` in `src/thread.ts`).
   No limits on count or frequency, by decision; do not add any. Creating a routine identical to an
   active one (`findSameRoutine`) returns that one, so a retried call never doubles a schedule.
+- Wakes (`src/wakes.ts` rules, `src/wake-store.ts` D1, `src/wake-fire.ts` the sweep, `box/tools.mjs
+  wake`): a thread sets a one-off time to come back to ITSELF. `/sandbox/wakes` takes the thread from
+  the tools token and every query is scoped to it. The every-minute sweep claims a due wake with one
+  conditional `UPDATE` and wakes the thread through its Durable Object like a mention; a failure
+  before the thread takes it goes back to pending, three tries, then one note. Unlike routines, wakes
+  ARE capped (10 pending per thread, 30 days ahead), so a turn that sets one every turn cannot pile
+  them up. Claude's note is escaped for Slack and fenced in the prompt. A pending wake is open work
+  for the thread's top-message status.
 - Following PRs (`src/pr-follow.ts` rules, `src/pr-follow-store.ts` D1, `src/pr-follow-fire.ts` the
   webhook and the sweep, `box/tools.mjs follow-pr`): `POST /github/webhook` checks GitHub's
   HMAC-SHA256 over the raw body with `GITHUB_WEBHOOK_SECRET` before reading anything, and refuses
