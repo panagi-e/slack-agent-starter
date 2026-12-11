@@ -9,12 +9,7 @@
     "bot_user": { "display_name": "percy-jr", "always_online": true },
     "code_channels": { "enabled": true },
     "agent_view": {
-      "agent_description": "Percy Jr runs Claude Code in its own cloud sandbox, works on your GitHub repositories, and opens pull requests.",
-      "suggested_prompts": [
-        { "title": "Fix an issue", "message": "Find an issue in one of my repositories, fix it, test it, and open a PR." },
-        { "title": "Investigate this", "message": "Investigate what I am currently viewing in Slack." },
-        { "title": "Make a routine", "message": "Every weekday at 9am, summarise yesterday's open PRs in this channel." }
-      ]
+      "agent_description": "Percy Jr runs Claude Code in its own cloud sandbox, works on your GitHub repositories, and opens pull requests."
     }
   },
   "oauth_config": {

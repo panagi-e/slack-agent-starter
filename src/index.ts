@@ -19,6 +19,7 @@ import { checkRoutineAction, checkTimezone, routineView } from './routines.ts'
 import { checkSearch, normalise, publicOnly, resultsOf, searchArgs, searchErrorHint } from './search.ts'
 import { channelInfo, createCanvas, deleteMessage, fileInfo, postInChannel, postInThread, postMessage, react, slackApi, updateMessage, uploadToThread, userTimezone, verifySlackSignature } from './slack.ts'
 import { endsWithQuestion, followUrl, parseStopClick, statusBlocks, statusLine } from './status.ts'
+import { eventPerson, suggestedPrompts, viewedChannel, type ViewContext } from './suggestions.ts'
 import { threadStub } from './thread-state.ts'
 import { checkTranscriptSize, transcriptKey } from './transcripts.ts'
 import { checkLiveEntries } from './live.ts'
@@ -119,6 +120,27 @@ interface SlackEvent {
   blocks?: unknown[]
   /** On app_home_opened: which tab was opened. */
   tab?: string
+  /** On app_context_changed: what the person is viewing (src/suggestions.ts). */
+  context?: { entities?: { type?: string; value?: string }[] }
+}
+
+/** Sets the suggested prompts at the top of a person's DM with the agent. Never with thread_ts (agent_view). */
+async function setSuggestions(env: Env, dmChannel: string, view: ViewContext) {
+  const { title, prompts } = suggestedPrompts(view)
+  await slackApi(env, 'assistant.threads.setSuggestedPrompts', { channel_id: dmChannel, title, prompts })
+}
+
+async function suggestForContext(env: Env, person: string, channelId: string | null) {
+  const opened = await slackApi(env, 'conversations.open', { users: person })
+  const dm = (opened.channel as { id?: string } | undefined)?.id
+  if (!dm) return
+  // The name is shown only in this person's own DM, about the channel they are viewing.
+  const info = channelId ? await channelInfo(env, channelId) : null
+  await setSuggestions(env, dm, {
+    channelId: channelId ?? undefined,
+    channelName: typeof info?.name === 'string' ? info.name : undefined,
+    isDm: info?.is_im === true || info?.is_mpim === true,
+  })
 }
 
 async function slackEvents(request: Request, env: Env, ctx: ExecutionContext) {
@@ -143,6 +165,19 @@ async function slackEvents(request: Request, env: Env, ctx: ExecutionContext) {
   if (event.type === 'app_home_opened') {
     if (event.tab === 'home' && event.user) {
       ctx.waitUntil(publishHome(env, event.user, event.channel ?? null).catch((err) => console.error('could not publish the App Home:', err)))
+    }
+    // The Messages tab: put one-click suggested prompts at its top (src/suggestions.ts).
+    if (event.tab === 'messages' && event.channel) {
+      ctx.waitUntil(setSuggestions(env, event.channel, {}).catch((err) => console.warn('could not set suggested prompts:', (err as Error).message)))
+    }
+    return new Response('ok')
+  }
+
+  // The person moved to another channel: suggest prompts about the one they are looking at.
+  if (event.type === 'app_context_changed') {
+    const person = eventPerson(event, body.authorizations)
+    if (person) {
+      ctx.waitUntil(suggestForContext(env, person, viewedChannel(event)).catch((err) => console.warn('could not set suggested prompts:', (err as Error).message)))
     }
     return new Response('ok')
   }
