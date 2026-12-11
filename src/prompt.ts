@@ -30,6 +30,8 @@ export function buildPrompt(opts: {
   history: SlackMessage[]
   historyLeftOut?: number
   githubEnabled: boolean
+  /** What is already open for this thread, so Claude need not spend a tool call finding out. */
+  open?: OpenWork
 }): string {
   const parts: string[] = []
   if (opts.history.length) {
@@ -43,7 +45,28 @@ export function buildPrompt(opts: {
       ? 'GitHub access is on for this turn: GH_TOKEN is set and git can push over https.'
       : 'GitHub access is off for this turn.',
   )
+  const open = openLines(opts.open)
+  if (open.length) parts.push('', ...open)
   return parts.join('\n')
+}
+
+export interface OpenWork {
+  prs: { url: string; title: string | null }[]
+  activeRoutines: number
+}
+
+/** The thread's open work as prompt lines. A PR title is GitHub's text: one line, capped. */
+export function openLines(open?: OpenWork): string[] {
+  if (!open) return []
+  const lines: string[] = []
+  for (const pr of open.prs) {
+    const title = pr.title ? ` (${pr.title.replace(/\s+/g, ' ').slice(0, 120)})` : ''
+    lines.push(`This thread follows ${pr.url}${title}: GitHub wakes it for failed checks, reviews and comments.`)
+  }
+  if (open.activeRoutines) {
+    lines.push(`This channel has ${open.activeRoutines} active routine(s); \`node ~/.agent/tools.mjs routine list\` shows them.`)
+  }
+  return lines
 }
 
 function line(m: SlackMessage) {

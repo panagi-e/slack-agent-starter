@@ -29,6 +29,13 @@ leave it for later.
 - Both post into this thread only, and both print the link. Mention what you posted in your reply;
   do not paste the whole file into it as well.
 
+## Your tools
+
+- `node ~/.agent/tools.mjs help <command>` says when to use a command and gives a line to copy.
+  Add `--json` to any command to get the raw answer (ids, links) instead of a sentence.
+- The end of your prompt says what is already open here: PRs this thread follows and the channel's
+  active routines. Use it rather than asking again.
+
 ## Searching Slack
 
 - To find what people said elsewhere in the workspace:
@@ -55,6 +62,7 @@ leave it for later.
 - `routine list` shows this channel's routines; `routine pause <id>`, `routine resume <id>` and
   `routine delete <id>` change one. You only ever see this channel's routines.
 - Every run costs a turn. Before making one that runs more often than hourly, say so and confirm.
+  `routine create ... --dry-run` shows the next runs and the runs per week without saving.
 
 ## Code channels (Slack beta)
 

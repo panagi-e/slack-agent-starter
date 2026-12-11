@@ -234,7 +234,7 @@ export function formatRunTime(ms: number, timeZone: string): string {
 // What the sandbox asks for.
 
 export type RoutineAction =
-  | { action: 'create'; prompt: string; cron: string; timezone?: string; model?: ModelAlias }
+  | { action: 'create'; prompt: string; cron: string; timezone?: string; model?: ModelAlias; dryRun?: boolean }
   | { action: 'list' }
   | { action: 'pause' | 'resume' | 'delete'; id: string }
 
@@ -282,6 +282,7 @@ export function checkRoutineAction(body: unknown, now = Date.now()): Checked<Rou
   const value: RoutineAction = { action, prompt, cron: String(b.cron).trim().split(/\s+/).join(' ') }
   if (timezone) value.timezone = timezone
   if (model) value.model = model
+  if (b.dryRun === true) value.dryRun = true
   return { ok: true, value }
 }
 
@@ -347,4 +348,46 @@ export function routineView(r: RoutineRow) {
     nextRun: r.next_run_at === null ? null : formatRunTime(r.next_run_at, r.timezone),
     lastRunAt: r.last_run_at,
   }
+}
+
+/**
+ * An active routine in the channel that already does exactly this: same prompt, schedule, time zone
+ * and model. Creating it again returns that one instead, so a retried `routine create` (a timeout, a
+ * re-run turn) never leaves two routines firing the same task. Not a limit: anything that differs,
+ * even by a word, is a new routine.
+ */
+export function findSameRoutine<R extends Pick<RoutineRow, 'prompt' | 'cron' | 'timezone' | 'model' | 'status'>>(
+  routines: R[],
+  want: { prompt: string; cron: string; timezone: string; model: string | null },
+): R | null {
+  const norm = (s: string) => s.trim().replace(/\s+/g, ' ')
+  return (
+    routines.find(
+      (r) =>
+        r.status === 'active' &&
+        norm(r.cron) === norm(want.cron) &&
+        r.timezone === want.timezone &&
+        (r.model ?? null) === (want.model ?? null) &&
+        norm(r.prompt) === norm(want.prompt),
+    ) ?? null
+  )
+}
+
+/**
+ * What a routine would do before it is made (`routine create --dry-run`): its next runs, and how
+ * many turns it costs in a week, so a schedule that fires far more than meant is caught first.
+ */
+export function previewRuns(cron: Cron, timeZone: string, now: number, show = 3) {
+  const weekEnd = now + 7 * 24 * 60 * MINUTE
+  const next: string[] = []
+  let runsPerWeek = 0
+  let t: number | null = now
+  // Every minute is 10080 runs a week, the most there can be; the cap only guards the loop.
+  while (runsPerWeek <= 10080) {
+    t = nextRunAt(cron, timeZone, t)
+    if (t === null || t > weekEnd) break
+    if (next.length < show) next.push(formatRunTime(t, timeZone))
+    runsPerWeek++
+  }
+  return { next, runsPerWeek }
 }

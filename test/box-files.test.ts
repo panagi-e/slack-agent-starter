@@ -198,3 +198,23 @@ test('the tools say why when the Worker refuses, and refuse to run outside a tur
   await assert.rejects(run({ command: 'canvas', path: join(dir, 'a.md'), title: 'A' }, { env, fetchImpl: refuse }), /refused: expired/)
   await assert.rejects(run({ command: 'canvas', path: join(dir, 'a.md'), title: 'A' }, { env: {}, fetchImpl: refuse }), /only work inside a turn/)
 })
+
+test('help says when to use a command, and a near-miss command suggests the right one', async () => {
+  const { helpFor } = await import(pathToFileURL(join(box, 'tools.mjs')).href)
+  assert.deepEqual(parseArgs(['help', 'search']), { command: 'help', topic: 'search' })
+  assert.deepEqual(parseArgs(['routine', '--help']), { command: 'help', topic: 'routine' })
+  assert.deepEqual(parseArgs(['--help']), { command: 'help', topic: undefined })
+  assert.match(await run(parseArgs(['help', 'follow-pr']), { env: {} }), /Use when: you just opened a PR/)
+  assert.match(helpFor(), /--json/)
+  for (const name of ['upload', 'canvas', 'search', 'routine', 'follow-pr', 'code-channel']) assert.match(helpFor(name), /Use when:[\s\S]*Example:/)
+  assert.match(parseArgs(['folow-pr', 'x']).error, /Did you mean follow-pr\?/)
+  assert.doesNotMatch(parseArgs(['zzzzzz']).error, /Did you mean/)
+})
+
+test('--json prints the Worker answer as JSON, anywhere on the line', async () => {
+  assert.deepEqual(parseArgs(['search', '--json', 'launch date']), { command: 'search', query: 'launch date', json: true })
+  const env = { AGENT_API_URL: 'https://w.example', AGENT_TOOLS_TOKEN: 'tok', TURN_ID: 't1' }
+  const fetchImpl = async () => Response.json({ ok: true, routines: [{ id: 'r1' }] })
+  const out = await run(parseArgs(['routine', 'list', '--json']), { env, fetchImpl })
+  assert.deepEqual(JSON.parse(out), { ok: true, routines: [{ id: 'r1' }] })
+})
