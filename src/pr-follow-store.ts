@@ -96,6 +96,16 @@ export async function threadHasActiveFollow(env: DbEnv, thread: { channel: strin
   return Boolean(row)
 }
 
+/** The PRs a thread still follows, for the turn's prompt (what is open here). */
+export async function threadFollows(env: DbEnv, thread: { channel: string; threadTs: string }) {
+  return dbAll<{ url: string; title: string | null }>(
+    env,
+    "SELECT url, title FROM pr_follows WHERE channel = ? AND thread_ts = ? AND status = 'active' ORDER BY created_at LIMIT 10",
+    thread.channel,
+    thread.threadTs,
+  )
+}
+
 /**
  * Adds one event line to a followed PR's batch (rule 5), in one statement: only while it is
  * active, not if the same line already waits, and not past MAX_PENDING_LINES. The batch's clock

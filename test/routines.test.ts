@@ -9,7 +9,7 @@ import { test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { sweepRoutines } from '../src/routine-fire.ts'
 import { claimRun, createRoutine, deleteRoutine, dueRoutines, getRoutine, listRoutines, listRuns, setRoutineStatus, updateRoutine } from '../src/routine-store.ts'
-import { checkRoutineAction, checkTimezone, escapeSlack, nextRunAt, parseCron, runHeader, runPrompt, type Cron } from '../src/routines.ts'
+import { checkRoutineAction, checkTimezone, escapeSlack, findSameRoutine, nextRunAt, parseCron, runHeader, runPrompt, type Cron } from '../src/routines.ts'
 import { abortStart, acceptRoutineRun, authorView, emptyThread, finish, type ThreadData } from '../src/thread.ts'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -457,4 +457,23 @@ test('the web UI edits a routine: an active one is rescheduled from now, a pause
   assert.equal(pausedEdit?.nextRunAt, null)
   assert.equal(await updateRoutine(env, 'zzzzzzzzzz', { prompt: 'x', cron: '0 9 * * *', timezone: 'UTC', model: null }, NOW), null)
   await assert.rejects(updateRoutine(env, a.id, { prompt: 'x', cron: 'nope', timezone: 'UTC', model: null }, NOW))
+})
+
+test('the same routine again is the one already there; any difference makes a new one', () => {
+  const have = [
+    { id: 'r1', prompt: 'Check  PRs\n', cron: '0 9 * * 1', timezone: 'UTC', model: null, status: 'active' },
+    { id: 'r2', prompt: 'Paused one', cron: '0 9 * * 1', timezone: 'UTC', model: null, status: 'paused' },
+  ]
+  assert.equal(findSameRoutine(have, { prompt: 'Check PRs', cron: '0 9  * * 1', timezone: 'UTC', model: null })?.id, 'r1')
+  assert.equal(findSameRoutine(have, { prompt: 'Check PRs', cron: '0 9 * * 1', timezone: 'Europe/London', model: null }), null)
+  assert.equal(findSameRoutine(have, { prompt: 'Check PRs', cron: '0 9 * * 1', timezone: 'UTC', model: 'sonnet' }), null)
+  assert.equal(findSameRoutine(have, { prompt: 'Check open PRs', cron: '0 9 * * 1', timezone: 'UTC', model: null }), null)
+  assert.equal(findSameRoutine(have, { prompt: 'Paused one', cron: '0 9 * * 1', timezone: 'UTC', model: null }), null, 'a paused one is not reused')
+})
+
+test('routine create says when it found the same routine instead of making one', async () => {
+  const env = { AGENT_API_URL: 'https://w.example', AGENT_TOOLS_TOKEN: 'tok', TURN_ID: 't1' }
+  const fetchImpl = async () => Response.json({ ok: true, existing: true, routine: { id: 'r1', cron: '0 9 * * 1', timezone: 'UTC', nextRun: 'Mon 09:00' } })
+  const out = await run(parseArgs(['routine', 'create', '--cron', '0 9 * * 1', '--prompt', 'x']), { env, fetchImpl })
+  assert.match(out, /Routine r1 already does exactly this/)
 })

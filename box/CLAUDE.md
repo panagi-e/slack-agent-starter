@@ -29,6 +29,13 @@ leave it for later.
 - Both post into this thread only, and both print the link. Mention what you posted in your reply;
   do not paste the whole file into it as well.
 
+## Your tools
+
+- `node ~/.agent/tools.mjs help <command>` says when to use a command and gives a line to copy.
+  Add `--json` to any command to get the raw answer (ids, links) instead of a sentence.
+- The end of your prompt says what is already open here: PRs this thread follows and the channel's
+  active routines. Use it rather than asking again.
+
 ## Searching Slack
 
 - To find what people said elsewhere in the workspace:

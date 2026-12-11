@@ -15,7 +15,7 @@ import { githubWebhook, sweepPrFollows } from './pr-follow-fire.ts'
 import { followPr, threadHasActiveFollow, unfollowPr } from './pr-follow-store.ts'
 import { sweepRoutines } from './routine-fire.ts'
 import { createRoutine, deleteRoutine, listRoutines, setRoutineStatus } from './routine-store.ts'
-import { checkRoutineAction, checkTimezone, routineView } from './routines.ts'
+import { checkRoutineAction, checkTimezone, findSameRoutine, routineView } from './routines.ts'
 import { checkSearch, normalise, publicOnly, resultsOf, searchArgs, searchErrorHint } from './search.ts'
 import { channelInfo, createCanvas, deleteMessage, fileInfo, postInChannel, postInThread, postMessage, react, slackApi, updateMessage, uploadToThread, userTimezone, verifySlackSignature } from './slack.ts'
 import { endsWithQuestion, followUrl, parseStopClick, statusBlocks, statusLine } from './status.ts'
@@ -508,6 +508,14 @@ async function sandboxRoutines(request: Request, env: Env) {
       const tz = checkTimezone(await userTimezone(env, view.author))
       if (tz.ok) timezone = tz.value
     }
+    // The same routine again (a retried call) is the one already there, not a second one.
+    const same = findSameRoutine(await listRoutines(env, channel), {
+      prompt: action.prompt,
+      cron: action.cron,
+      timezone: timezone ?? 'UTC',
+      model: action.model ?? null,
+    })
+    if (same) return Response.json({ ok: true, existing: true, routine: same })
     const routine = await createRoutine(env, {
       channel,
       prompt: action.prompt,

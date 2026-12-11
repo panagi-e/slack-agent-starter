@@ -348,3 +348,26 @@ export function routineView(r: RoutineRow) {
     lastRunAt: r.last_run_at,
   }
 }
+
+/**
+ * An active routine in the channel that already does exactly this: same prompt, schedule, time zone
+ * and model. Creating it again returns that one instead, so a retried `routine create` (a timeout, a
+ * re-run turn) never leaves two routines firing the same task. Not a limit: anything that differs,
+ * even by a word, is a new routine.
+ */
+export function findSameRoutine<R extends Pick<RoutineRow, 'prompt' | 'cron' | 'timezone' | 'model' | 'status'>>(
+  routines: R[],
+  want: { prompt: string; cron: string; timezone: string; model: string | null },
+): R | null {
+  const norm = (s: string) => s.trim().replace(/\s+/g, ' ')
+  return (
+    routines.find(
+      (r) =>
+        r.status === 'active' &&
+        norm(r.cron) === norm(want.cron) &&
+        r.timezone === want.timezone &&
+        (r.model ?? null) === (want.model ?? null) &&
+        norm(r.prompt) === norm(want.prompt),
+    ) ?? null
+  )
+}
