@@ -100,3 +100,11 @@ test("setThreadStatus puts one status on the thread's top message and takes the 
   await setThreadStatus(env, 'C1', '1.0', '1.0', 'eyes')
   assert.equal(calls.length, 0, 'the top message is the turn message: its own reaction already says it')
 })
+
+test('the thread is ✅ only when nothing is left open, like a followed PR', async () => {
+  const { threadStatusEmoji } = await import('../src/reactions.ts')
+  assert.equal(threadStatusEmoji('white_check_mark', false), 'white_check_mark')
+  assert.equal(threadStatusEmoji('white_check_mark', true), 'large_yellow_circle')
+  // Already not done: left as they are.
+  for (const e of ['question', 'x', 'octagonal_sign']) assert.equal(threadStatusEmoji(e, true), e)
+})

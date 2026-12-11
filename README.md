@@ -16,6 +16,8 @@ What it does:
   **Follow along** link to the live transcript. When it finishes, your message gets ✅, or ❓ if
   the reply ends by asking you something. The thread's top message wears the same status for the
   whole thread (👀 while working, then ✅, ❓, ❌ or 🛑), so the channel view shows where each stands.
+  The top message gets ✅ only when nothing is left open: while the thread follows a PR that is not
+  merged or closed, it wears 🟡, and turns ✅ when that PR is merged or closed.
 - **Files both ways.** Files you drop in the thread reach Claude; Claude can post files and canvases back.
 - **Workspace search**, public channels only.
 - **Pick the model** per thread (`!model opus|sonnet|haiku`) or per channel.

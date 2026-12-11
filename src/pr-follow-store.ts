@@ -85,6 +85,17 @@ export async function activeNumbers(env: DbEnv, repo: string): Promise<number[]>
   return rows.map((r) => r.number)
 }
 
+/** Whether a thread still follows a PR that is not merged or closed: work left open in it. */
+export async function threadHasActiveFollow(env: DbEnv, thread: { channel: string; threadTs: string }) {
+  const row = await dbFirst<{ n: number }>(
+    env,
+    "SELECT 1 AS n FROM pr_follows WHERE channel = ? AND thread_ts = ? AND status = 'active' LIMIT 1",
+    thread.channel,
+    thread.threadTs,
+  )
+  return Boolean(row)
+}
+
 /**
  * Adds one event line to a followed PR's batch (rule 5), in one statement: only while it is
  * active, not if the same line already waits, and not past MAX_PENDING_LINES. The batch's clock

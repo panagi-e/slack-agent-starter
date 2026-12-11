@@ -2,10 +2,25 @@ import { channelSettings } from './channel-store.ts'
 import type { Env } from './env.ts'
 import { pullsForCommit } from './github.ts'
 import { closedNote, planWake, readGithubEvent, stopNote, verifyGithubSignature, wakeNote, wakePrompt } from './pr-follow.ts'
-import { activeNumbers, addEvent, claimBatch, dueWakes, endFollow, pendingLines, releaseBatch, type FollowRow } from './pr-follow-store.ts'
-import { postMessage } from './slack.ts'
+import { activeNumbers, addEvent, claimBatch, dueWakes, endFollow, pendingLines, releaseBatch, threadHasActiveFollow, type FollowRow } from './pr-follow-store.ts'
+import { DONE_EMOJI, OPEN_EMOJI } from './reactions.ts'
+import { postMessage, react, slackApi } from './slack.ts'
 import type { AcceptResult } from './thread.ts'
 import { threadStub } from './thread-stub.ts'
+
+/**
+ * A followed PR was merged or closed. If that was the thread's last open work and no turn is
+ * running, its top message goes from 🟡 to ✅. Only a 🟡 the bot put there is swapped: removing it
+ * fails when it is not there, so a ❓, ❌ or 🛑 is left alone.
+ */
+async function closeThreadIfDone(env: Env, row: FollowRow) {
+  const thread = { channel: row.channel, threadTs: row.thread_ts }
+  if (await threadHasActiveFollow(env, thread)) return
+  const { running } = await threadStub(env, row.channel, row.thread_ts).liveView()
+  if (running) return
+  await slackApi(env, 'reactions.remove', { channel: row.channel, timestamp: row.thread_ts, name: OPEN_EMOJI })
+  await react(env, row.channel, row.thread_ts, DONE_EMOJI)
+}
 
 /**
  * GitHub's webhook (POST /github/webhook): signature first (rule 2 in src/pr-follow.ts), then the
@@ -38,6 +53,7 @@ export async function githubWebhook(request: Request, env: Env): Promise<Respons
         console.error(`pr ${row.repo}#${row.number}: could not post the closed note:`, err),
       )
       console.log(`pr ${row.repo}#${row.number}: ${event.line}, no longer followed`)
+      await closeThreadIfDone(env, row).catch((err) => console.warn(`pr ${row.repo}#${row.number}: could not update the thread status:`, err.message))
     }
     return new Response('ok')
   }
