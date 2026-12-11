@@ -5,9 +5,9 @@
 ## Lane
 
 <!-- Tick one. The reviewer checks it. If unsure, pick the higher lane. -->
-- [ ] **Green**: wording, notes, docs or tidy-up only. Nothing anyone sees on screen or any behaviour changes.
+- [ ] **Green**: wording, notes, docs or tidy-up only. Nothing changes on screen or in behaviour, and nothing comes from someone else. Under 50 files, unless every file is plain text.
 - [ ] **Amber**: changes a screen, changes behaviour, or comes from someone else.
-- [ ] **Red**: touches a live service, a deploy, money, settings or deletes something.
+- [ ] **Red**: touches a live service, a deploy, money, settings or secrets, or deletes something.
 
 ## Before and after
 
@@ -18,6 +18,8 @@
 | Before | After |
 |---|---|
 | ![before](link) | ![after](link) |
+
+<!-- Take both screenshots in a real browser. Upload them to this pull request; never commit them. -->
 
 Try it: <!-- link to a working preview, or the steps to see it -->
 
@@ -54,4 +56,4 @@ flowchart TB
 ## Checks
 
 - [ ] Tests run, and the result:
-- [ ] Reviewed by an agent that did not build this, and the result:
+- [ ] Reviewed by an agent that did not build this: the code, that the lane is right, and that the pack is there and true. The result:
