@@ -10,6 +10,7 @@
 //   node ~/.agent/tools.mjs code-channel create "<name>" | post <C…> "<text>" | status <C…> <status>
 //   node ~/.agent/tools.mjs code-channel view <C…> <file> [--type html|diff|block_kit] [--name "Tab"] [--key k]
 //   node ~/.agent/tools.mjs code-channel archive <C…> | summary "<text>"
+//   node ~/.agent/tools.mjs help [command]      (any command also takes --json)
 //
 // code-channel drives a Slack code channel (beta). There is no delete. A turn inside a code channel
 // cannot open another one. If Slack says the feature is off, the thread is told once and the
@@ -37,7 +38,7 @@ export const USAGE = [
   '  node ~/.agent/tools.mjs upload <file> [--title "Title"] [--comment "A line about it"]',
   '  node ~/.agent/tools.mjs canvas <markdown-file> --title "Title"',
   '  node ~/.agent/tools.mjs search "<question or words>" [--limit 10]',
-  '  node ~/.agent/tools.mjs routine create --cron "0 9 * * 1" [--tz Europe/London] [--model sonnet] --prompt "What to do"',
+  '  node ~/.agent/tools.mjs routine create --cron "0 9 * * 1" [--tz Europe/London] [--model sonnet] --prompt "What to do" [--dry-run]',
   '  node ~/.agent/tools.mjs routine list',
   '  node ~/.agent/tools.mjs routine pause|resume|delete <id>',
   '  node ~/.agent/tools.mjs follow-pr <PR link>',
@@ -48,7 +49,87 @@ export const USAGE = [
   '  node ~/.agent/tools.mjs code-channel status <channel id> processing|active|suspended',
   '  node ~/.agent/tools.mjs code-channel archive <channel id>',
   '  node ~/.agent/tools.mjs code-channel summary "<text>"',
+  '  node ~/.agent/tools.mjs help [command]',
 ].join('\n')
+
+/**
+ * `help <command>`: when to reach for each command, and a line to copy. Written for the agent that
+ * runs them, so it says when to use one, not only what it is.
+ */
+export const HELP = {
+  upload: [
+    'upload <file> [--title "Title"] [--comment "A line about it"]',
+    'Use when: the answer is a file (a report, chart, patch, log). Posts into this thread only.',
+    'Example: node ~/.agent/tools.mjs upload report.pdf --title "Q3 report" --comment "Numbers to 30 Sep"',
+  ],
+  canvas: [
+    'canvas <markdown-file> --title "Title"',
+    'Use when: the answer is a long doc people will read or edit. Posts its link in this thread.',
+    'Example: node ~/.agent/tools.mjs canvas plan.md --title "Launch plan"',
+  ],
+  search: [
+    'search "<question>" [--limit 1-20]',
+    'Use when: someone asks what was said elsewhere. PUBLIC channels only; needs a turn started by an @mention or DM.',
+    'A plain question beats keywords. Slack rate-limits it: a few searches per question at most.',
+    'Example: node ~/.agent/tools.mjs search "what did we decide about the launch date?" --limit 10',
+  ],
+  routine: [
+    'routine create --cron "<5 fields>" [--tz Area/City] [--model sonnet|haiku|opus] --prompt "What to do" [--dry-run]',
+    'routine list | pause <id> | resume <id> | delete <id>',
+    'Use when: someone wants a task to run on a schedule. Each run is a new thread in this channel with only memory notes,',
+    'so write the prompt to stand on its own. Creating the same routine twice returns the first one.',
+    '--dry-run shows the next runs and runs per week without saving: use it when unsure of a cron, or before anything more often than hourly.',
+    'Example: node ~/.agent/tools.mjs routine create --cron "0 9 * * 1-5" --tz Europe/London --prompt "Check open PRs in owner/repo and list stale ones"',
+  ],
+  'follow-pr': [
+    'follow-pr <PR link> | unfollow-pr <PR link>',
+    'Use when: you just opened a PR. GitHub wakes this thread on a failed check, a review or a comment (3 wakes a day at most),',
+    'until it is merged or closed. Only PRs this bot opened.',
+    'Example: node ~/.agent/tools.mjs follow-pr https://github.com/owner/repo/pull/12',
+  ],
+  'code-channel': [
+    'code-channel create "<name>" | post <C…> "<text>" | view <C…> <file> [--type html|diff|block_kit] [--name "Tab"] [--key k]',
+    'code-channel status <C…> processing|active|suspended | archive <C…> | summary "<text>"',
+    'Use when: someone asks for one, or a long build is easier to follow there. Slack beta; NOT AVAILABLE means stay in the thread.',
+    'Example: node ~/.agent/tools.mjs code-channel view C0123 page.html --name "Preview" --key preview',
+  ],
+}
+HELP['unfollow-pr'] = HELP['follow-pr']
+
+export const GLOBAL_HELP = [
+  'Every command also takes --json: print the Worker\'s answer as JSON instead of a sentence.',
+  'help <command> says when to use one and gives an example.',
+].join('\n')
+
+export function helpFor(topic) {
+  if (!topic) return `${USAGE}\n\n${GLOBAL_HELP}`
+  const lines = HELP[topic]
+  if (!lines) return `no help for ${topic}${suggest(topic)}\n\n${USAGE}`
+  return lines.join('\n')
+}
+
+/** " Did you mean X?" for a near miss, so a typo costs one retry, not a read of the usage. */
+export function suggest(word) {
+  const names = Object.keys(HELP)
+  const best = names
+    .map((n) => [n, distance(String(word), n)])
+    .sort((a, b) => a[1] - b[1])[0]
+  return best && best[1] <= 2 ? `. Did you mean ${best[0]}?` : ''
+}
+
+function distance(a, b) {
+  const row = Array.from({ length: b.length + 1 }, (_, i) => i)
+  for (let i = 1; i <= a.length; i++) {
+    let prev = row[0]
+    row[0] = i
+    for (let j = 1; j <= b.length; j++) {
+      const cur = row[j]
+      row[j] = Math.min(row[j] + 1, row[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1))
+      prev = cur
+    }
+  }
+  return row[b.length]
+}
 
 const CODE_ACTIONS = ['create', 'post', 'view', 'status', 'archive', 'summary']
 const VIEW_FLAGS = { '--type': 'type', '--name': 'tab', '--key': 'key', '--base': 'base', '--head': 'head' }
@@ -117,6 +198,10 @@ function parseRoutine(rest) {
   const flags = {}
   const positional = []
   for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--dry-run' && action === 'create') {
+      flags.dryRun = true
+      continue
+    }
     const name = ROUTINE_FLAGS[args[i]]
     if (name) {
       if (i + 1 >= args.length) return { error: `${args[i]} needs a value` }
@@ -128,7 +213,7 @@ function parseRoutine(rest) {
     }
   }
   if (action === 'create') {
-    if (positional.length) return { error: 'routine create takes only --cron, --tz, --model and --prompt; quote each value' }
+    if (positional.length) return { error: 'routine create takes only --cron, --tz, --model, --prompt and --dry-run; quote each value' }
     if (!flags.cron) return { error: 'routine create needs --cron, such as "0 9 * * 1" (Mondays 9:00)' }
     if (!flags.prompt?.trim()) return { error: 'routine create needs --prompt: what to do on each run' }
     return { command: 'routine', action, ...flags }
@@ -144,6 +229,19 @@ function parseRoutine(rest) {
 
 /** Reads the command line. Returns the command, or `{ error }` with what is wrong. */
 export function parseArgs(argv) {
+  // --json and --help work anywhere on the line; a quoted value that is exactly "--json" is rare
+  // enough to accept that trade.
+  const json = argv.includes('--json')
+  const args = argv.filter((a) => a !== '--json')
+  if (args[0] === 'help' || args.includes('--help') || args[0] === '-h') {
+    const topic = args[0] === 'help' ? args[1] : args[0] === '--help' || args[0] === '-h' ? undefined : args[0]
+    return { command: 'help', topic }
+  }
+  const cmd = parseCommand(args)
+  return json && !cmd.error ? { ...cmd, json: true } : cmd
+}
+
+function parseCommand(argv) {
   const [command, ...rest] = argv
   if (command === 'routine') return parseRoutine(rest)
   if (command === 'code-channel') return parseCodeChannel(rest)
@@ -184,11 +282,12 @@ export function parseArgs(argv) {
     if (flags.comment) return { error: 'canvas takes no --comment' }
     return { command, path: positional[0], title: flags.title }
   }
-  return { error: command ? `unknown command ${command}` : 'no command' }
+  return { error: command ? `unknown command ${command}${suggest(command)}` : 'no command' }
 }
 
 /** Runs one parsed command against the Worker. Returns what to print; throws with the reason. */
 export async function run(cmd, { env = process.env, fetchImpl = fetch } = {}) {
+  if (cmd.command === 'help') return helpFor(cmd.topic)
   if (!env.AGENT_API_URL || !env.AGENT_TOOLS_TOKEN || !env.TURN_ID) {
     throw new Error('these tools only work inside a turn (AGENT_API_URL, AGENT_TOOLS_TOKEN and TURN_ID are not set)')
   }
@@ -210,6 +309,7 @@ export async function run(cmd, { env = process.env, fetchImpl = fetch } = {}) {
       body: readFileSync(cmd.path),
     })
     const out = await answer(res)
+    if (cmd.json) return asJson(out)
     return `Posted ${basename(cmd.path)} in the thread${out.permalink ? `: ${out.permalink}` : '.'}`
   }
 
@@ -220,6 +320,7 @@ export async function run(cmd, { env = process.env, fetchImpl = fetch } = {}) {
       body: JSON.stringify({ turnId: env.TURN_ID, query: cmd.query, ...(cmd.limit ? { limit: cmd.limit } : {}) }),
     })
     const out = await answer(res)
+    if (cmd.json) return asJson(out)
     return formatResults(cmd.query, Array.isArray(out.results) ? out.results : [])
   }
 
@@ -231,9 +332,21 @@ export async function run(cmd, { env = process.env, fetchImpl = fetch } = {}) {
       body: JSON.stringify({ turnId: env.TURN_ID, ...fields }),
     })
     const out = await answer(res)
+    if (cmd.json) return asJson(out)
     if (cmd.action === 'list') return formatRoutines(Array.isArray(out.routines) ? out.routines : [])
     if (cmd.action === 'delete') return `Deleted routine ${cmd.id}. It will not run again.`
     const r = out.routine ?? {}
+    if (cmd.action === 'create' && out.dryRun) {
+      const p = out.preview ?? {}
+      return [
+        `Dry run, nothing saved: \`${p.cron}\` in ${p.timezone}${p.model ? `, on ${p.model}` : ''}.`,
+        `Next runs: ${(p.next ?? []).join('; ') || 'none this week'}.`,
+        `That is ${p.runsPerWeek} run(s) a week; each is a turn. Run it again without --dry-run to make it.`,
+      ].join('\n')
+    }
+    if (cmd.action === 'create' && out.existing) {
+      return `Routine ${r.id} already does exactly this (\`${r.cron}\` in ${r.timezone}); no second one was made. Next run: ${r.nextRun ?? 'never'}.`
+    }
     if (cmd.action === 'create') {
       return [
         `Made routine ${r.id}: \`${r.cron}\` in ${r.timezone}${r.model ? `, on ${r.model}` : ''}.`,
@@ -252,6 +365,7 @@ export async function run(cmd, { env = process.env, fetchImpl = fetch } = {}) {
       body: JSON.stringify({ turnId: env.TURN_ID, action, pr: cmd.pr }),
     })
     const out = await answer(res)
+    if (cmd.json) return asJson(out)
     if (action === 'unfollow') return `Stopped following ${cmd.pr}. GitHub will not wake this thread for it any more.`
     return [
       `Following ${cmd.pr}. A failed check, a review or a comment from a person wakes this thread (at most 3 times a day);`,
@@ -272,8 +386,9 @@ export async function run(cmd, { env = process.env, fetchImpl = fetch } = {}) {
     })
     const body = await res.json().catch(() => ({}))
     // Feature off is not a failure to retry: the thread was told, and Claude carries on there.
-    if (body.fallback) return `NOT AVAILABLE: ${body.hint ?? 'Slack code channels are off here. Keep working in this thread.'}`
+    if (body.fallback) return cmd.json ? asJson(body) : `NOT AVAILABLE: ${body.hint ?? 'Slack code channels are off here. Keep working in this thread.'}`
     const out = await answer(res, body)
+    if (cmd.json) return asJson(out)
     return codeChannelLine(action, out)
   }
 
@@ -283,6 +398,7 @@ export async function run(cmd, { env = process.env, fetchImpl = fetch } = {}) {
     body: JSON.stringify({ turnId: env.TURN_ID, title: cmd.title, markdown: readFileSync(cmd.path, 'utf8') }),
   })
   const out = await answer(res)
+  if (cmd.json) return asJson(out)
   return `Made the canvas and posted its link in the thread${out.permalink ? `: ${out.permalink}` : '.'}`
 }
 
@@ -330,6 +446,10 @@ export function codeChannelLine(action, out) {
   if (action === 'status') return `Set ${ch} to ${out.status}.`
   if (action === 'archive') return `Closed and archived ${ch}.`
   return `Posted the summary in the thread this channel was opened from.`
+}
+
+function asJson(out) {
+  return JSON.stringify(out, null, 2)
 }
 
 async function answer(res, parsed) {

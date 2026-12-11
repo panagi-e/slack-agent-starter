@@ -1,15 +1,15 @@
 {
   "display_information": {
-    "name": "Percy Jr",
+    "name": "Deangelo",
     "description": "Runs Claude Code in a cloud sandbox, one per Slack thread.",
     "background_color": "#1d1c1d"
   },
   "features": {
     "app_home": { "home_tab_enabled": true, "messages_tab_enabled": true, "messages_tab_read_only_enabled": false },
-    "bot_user": { "display_name": "percy-jr", "always_online": true },
+    "bot_user": { "display_name": "deangelo", "always_online": true },
     "code_channels": { "enabled": true },
     "agent_view": {
-      "agent_description": "Percy Jr runs Claude Code in its own cloud sandbox, works on your GitHub repositories, and opens pull requests."
+      "agent_description": "Deangelo runs Claude Code in its own cloud sandbox, works on your GitHub repositories, and opens pull requests."
     }
   },
   "oauth_config": {

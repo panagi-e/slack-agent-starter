@@ -15,7 +15,7 @@ import { githubWebhook, sweepPrFollows } from './pr-follow-fire.ts'
 import { followPr, threadHasActiveFollow, unfollowPr } from './pr-follow-store.ts'
 import { sweepRoutines } from './routine-fire.ts'
 import { createRoutine, deleteRoutine, listRoutines, setRoutineStatus } from './routine-store.ts'
-import { checkRoutineAction, checkTimezone, routineView } from './routines.ts'
+import { checkRoutineAction, checkTimezone, findSameRoutine, parseCron, previewRuns, routineView } from './routines.ts'
 import { checkSearch, normalise, publicOnly, resultsOf, searchArgs, searchErrorHint } from './search.ts'
 import { channelInfo, createCanvas, deleteMessage, fileInfo, postInChannel, postInThread, postMessage, react, slackApi, updateMessage, uploadToThread, userTimezone, verifySlackSignature } from './slack.ts'
 import { endsWithQuestion, followUrl, parseStopClick, statusBlocks, statusLine } from './status.ts'
@@ -543,6 +543,20 @@ async function sandboxRoutines(request: Request, env: Env) {
       const tz = checkTimezone(await userTimezone(env, view.author))
       if (tz.ok) timezone = tz.value
     }
+    if (action.dryRun) {
+      const cron = parseCron(action.cron)
+      if (!cron.ok) return Response.json({ ok: false, error: cron.error }, { status: 400 })
+      const tz = timezone ?? 'UTC'
+      return Response.json({ ok: true, dryRun: true, preview: { cron: action.cron, timezone: tz, model: action.model ?? null, ...previewRuns(cron.value, tz, Date.now()) } })
+    }
+    // The same routine again (a retried call) is the one already there, not a second one.
+    const same = findSameRoutine(await listRoutines(env, channel), {
+      prompt: action.prompt,
+      cron: action.cron,
+      timezone: timezone ?? 'UTC',
+      model: action.model ?? null,
+    })
+    if (same) return Response.json({ ok: true, existing: true, routine: same })
     const routine = await createRoutine(env, {
       channel,
       prompt: action.prompt,
