@@ -73,6 +73,18 @@ test('threadHistory gives a short thread whole', async (t) => {
   assert.equal(leftOut, 0)
 })
 
+test('the prompt says what is already open for the thread', () => {
+  const prompt = buildPrompt({
+    messages: [{ ts: '2', user: 'U1', text: 'hi' }],
+    history: [],
+    githubEnabled: true,
+    open: { prs: [{ url: 'https://github.com/o/r/pull/3', title: 'Fix\nlogin' }], activeRoutines: 2 },
+  })
+  assert.match(prompt, /This thread follows https:\/\/github.com\/o\/r\/pull\/3 \(Fix login\)/)
+  assert.match(prompt, /2 active routine\(s\)/)
+  assert.doesNotMatch(buildPrompt({ messages: [], history: [], githubEnabled: false, open: { prs: [], activeRoutines: 0 } }), /follows|routine/)
+})
+
 test('the prompt says where history was left out', () => {
   const history = [
     { ts: '1.0', user: 'U1', text: 'first' },

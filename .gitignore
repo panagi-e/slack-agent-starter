@@ -6,3 +6,5 @@ dist/
 .DS_Store
 slack-manifest.local.json
 .env.setup
+# Your live wrangler config (real D1 id, MEMORY_REPO, WORKER_URL). Deploy with --config wrangler.local.jsonc.
+wrangler.local.jsonc

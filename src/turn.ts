@@ -3,7 +3,9 @@ import { channelSecretsForTurn } from './channel-store.ts'
 import { claudeAuth, maxTurnMs, type Env } from './env.ts'
 import { manifestFor } from './files.ts'
 import { githubMissing, mintTurnToken } from './github.ts'
-import { buildPrompt, sessionIdFor } from './prompt.ts'
+import { buildPrompt, sessionIdFor, type OpenWork } from './prompt.ts'
+import { threadFollows } from './pr-follow-store.ts'
+import { listRoutines } from './routine-store.ts'
 import { modelId } from './models.ts'
 import { launchTurn } from './sandbox.ts'
 import { deleteMessage, postInThread, postMessage, react, threadHistory } from './slack.ts'
@@ -76,6 +78,7 @@ export async function runTurnJob(env: Env, job: TurnJob, attempt: number, maxAtt
         history: history.messages,
         historyLeftOut: history.leftOut,
         githubEnabled: Boolean(githubToken),
+        open: await openWork(env, channel, threadTs),
       }) +
       githubNote +
       (secrets.note ? `\n${secrets.note}` : '')
@@ -150,6 +153,17 @@ async function postStatus(env: Env, job: TurnJob) {
     if (!(await thread.setStatus(turn.turnId, ts))) await deleteMessage(env, channel, ts)
   } catch (err) {
     console.warn(`turn ${turn.turnId}: could not post the status message:`, (err as Error).message)
+  }
+}
+
+/** What is open for this thread. A nicety: a database error costs the prompt these lines, not the turn. */
+async function openWork(env: Env, channel: string, threadTs: string): Promise<OpenWork | undefined> {
+  try {
+    const [prs, routines] = await Promise.all([threadFollows(env, { channel, threadTs }), listRoutines(env, channel)])
+    return { prs, activeRoutines: routines.filter((r) => r.status === 'active').length }
+  } catch (err) {
+    console.warn('could not read the thread\'s open work:', (err as Error).message)
+    return undefined
   }
 }
 
