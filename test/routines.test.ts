@@ -9,7 +9,7 @@ import { test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { sweepRoutines } from '../src/routine-fire.ts'
 import { claimRun, createRoutine, deleteRoutine, dueRoutines, getRoutine, listRoutines, listRuns, setRoutineStatus, updateRoutine } from '../src/routine-store.ts'
-import { checkRoutineAction, checkTimezone, escapeSlack, findSameRoutine, nextRunAt, parseCron, runHeader, runPrompt, type Cron } from '../src/routines.ts'
+import { checkRoutineAction, checkTimezone, escapeSlack, findSameRoutine, nextRunAt, previewRuns, parseCron, runHeader, runPrompt, type Cron } from '../src/routines.ts'
 import { abortStart, acceptRoutineRun, authorView, emptyThread, finish, type ThreadData } from '../src/thread.ts'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -476,4 +476,26 @@ test('routine create says when it found the same routine instead of making one',
   const fetchImpl = async () => Response.json({ ok: true, existing: true, routine: { id: 'r1', cron: '0 9 * * 1', timezone: 'UTC', nextRun: 'Mon 09:00' } })
   const out = await run(parseArgs(['routine', 'create', '--cron', '0 9 * * 1', '--prompt', 'x']), { env, fetchImpl })
   assert.match(out, /Routine r1 already does exactly this/)
+})
+
+test('a dry run shows the next runs and the runs per week, and only create takes --dry-run', async () => {
+  const now = Date.UTC(2026, 11, 7, 0, 0) // Mon 7 Dec 2026, 00:00 UTC
+  const weekly = previewRuns(cron('0 9 * * 1-5'), 'UTC', now)
+  assert.equal(weekly.runsPerWeek, 5)
+  assert.equal(weekly.next.length, 3)
+  assert.match(weekly.next[0], /Mon 7 Dec, 09:00 \(UTC\)/)
+  assert.equal(previewRuns(cron('*/30 * * * *'), 'UTC', now).runsPerWeek, 336)
+  assert.equal(previewRuns(cron('* * * * *'), 'UTC', now).runsPerWeek, 10080)
+
+  const c = checkRoutineAction({ action: 'create', cron: '0 9 * * 1', prompt: 'x', dryRun: true })
+  assert.ok(c.ok && c.value.action === 'create' && c.value.dryRun === true)
+  assert.deepEqual(parseArgs(['routine', 'create', '--cron', '0 9 * * 1', '--prompt', 'x', '--dry-run']), {
+    command: 'routine', action: 'create', cron: '0 9 * * 1', prompt: 'x', dryRun: true,
+  })
+  assert.ok(parseArgs(['routine', 'list', '--dry-run']).error)
+
+  const env = { AGENT_API_URL: 'https://w.example', AGENT_TOOLS_TOKEN: 'tok', TURN_ID: 't1' }
+  const fetchImpl = async () => Response.json({ ok: true, dryRun: true, preview: { cron: '*/30 * * * *', timezone: 'UTC', model: null, next: ['a', 'b'], runsPerWeek: 336 } })
+  const out = await run(parseArgs(['routine', 'create', '--cron', '*/30 * * * *', '--prompt', 'x', '--dry-run']), { env, fetchImpl })
+  assert.match(out, /Dry run, nothing saved[\s\S]*336 run\(s\) a week/)
 })

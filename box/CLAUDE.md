@@ -62,6 +62,7 @@ leave it for later.
 - `routine list` shows this channel's routines; `routine pause <id>`, `routine resume <id>` and
   `routine delete <id>` change one. You only ever see this channel's routines.
 - Every run costs a turn. Before making one that runs more often than hourly, say so and confirm.
+  `routine create ... --dry-run` shows the next runs and the runs per week without saving.
 
 ## Code channels (Slack beta)
 

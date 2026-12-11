@@ -38,7 +38,7 @@ export const USAGE = [
   '  node ~/.agent/tools.mjs upload <file> [--title "Title"] [--comment "A line about it"]',
   '  node ~/.agent/tools.mjs canvas <markdown-file> --title "Title"',
   '  node ~/.agent/tools.mjs search "<question or words>" [--limit 10]',
-  '  node ~/.agent/tools.mjs routine create --cron "0 9 * * 1" [--tz Europe/London] [--model sonnet] --prompt "What to do"',
+  '  node ~/.agent/tools.mjs routine create --cron "0 9 * * 1" [--tz Europe/London] [--model sonnet] --prompt "What to do" [--dry-run]',
   '  node ~/.agent/tools.mjs routine list',
   '  node ~/.agent/tools.mjs routine pause|resume|delete <id>',
   '  node ~/.agent/tools.mjs follow-pr <PR link>',
@@ -74,10 +74,11 @@ export const HELP = {
     'Example: node ~/.agent/tools.mjs search "what did we decide about the launch date?" --limit 10',
   ],
   routine: [
-    'routine create --cron "<5 fields>" [--tz Area/City] [--model sonnet|haiku|opus] --prompt "What to do"',
+    'routine create --cron "<5 fields>" [--tz Area/City] [--model sonnet|haiku|opus] --prompt "What to do" [--dry-run]',
     'routine list | pause <id> | resume <id> | delete <id>',
     'Use when: someone wants a task to run on a schedule. Each run is a new thread in this channel with only memory notes,',
     'so write the prompt to stand on its own. Creating the same routine twice returns the first one.',
+    '--dry-run shows the next runs and runs per week without saving: use it when unsure of a cron, or before anything more often than hourly.',
     'Example: node ~/.agent/tools.mjs routine create --cron "0 9 * * 1-5" --tz Europe/London --prompt "Check open PRs in owner/repo and list stale ones"',
   ],
   'follow-pr': [
@@ -197,6 +198,10 @@ function parseRoutine(rest) {
   const flags = {}
   const positional = []
   for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--dry-run' && action === 'create') {
+      flags.dryRun = true
+      continue
+    }
     const name = ROUTINE_FLAGS[args[i]]
     if (name) {
       if (i + 1 >= args.length) return { error: `${args[i]} needs a value` }
@@ -208,7 +213,7 @@ function parseRoutine(rest) {
     }
   }
   if (action === 'create') {
-    if (positional.length) return { error: 'routine create takes only --cron, --tz, --model and --prompt; quote each value' }
+    if (positional.length) return { error: 'routine create takes only --cron, --tz, --model, --prompt and --dry-run; quote each value' }
     if (!flags.cron) return { error: 'routine create needs --cron, such as "0 9 * * 1" (Mondays 9:00)' }
     if (!flags.prompt?.trim()) return { error: 'routine create needs --prompt: what to do on each run' }
     return { command: 'routine', action, ...flags }
@@ -331,6 +336,14 @@ export async function run(cmd, { env = process.env, fetchImpl = fetch } = {}) {
     if (cmd.action === 'list') return formatRoutines(Array.isArray(out.routines) ? out.routines : [])
     if (cmd.action === 'delete') return `Deleted routine ${cmd.id}. It will not run again.`
     const r = out.routine ?? {}
+    if (cmd.action === 'create' && out.dryRun) {
+      const p = out.preview ?? {}
+      return [
+        `Dry run, nothing saved: \`${p.cron}\` in ${p.timezone}${p.model ? `, on ${p.model}` : ''}.`,
+        `Next runs: ${(p.next ?? []).join('; ') || 'none this week'}.`,
+        `That is ${p.runsPerWeek} run(s) a week; each is a turn. Run it again without --dry-run to make it.`,
+      ].join('\n')
+    }
     if (cmd.action === 'create' && out.existing) {
       return `Routine ${r.id} already does exactly this (\`${r.cron}\` in ${r.timezone}); no second one was made. Next run: ${r.nextRun ?? 'never'}.`
     }
