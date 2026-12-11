@@ -2,6 +2,7 @@ import APP_JS from '../ui/app.js'
 import SHELL from '../ui/page.html'
 import STYLE from '../ui/style.css'
 import TRANSCRIPT_JS from '../ui/transcript.js'
+import { boardLimit, buildBoard } from './board.ts'
 import { accessIdentity } from './access.ts'
 import { deleteChannelSecret, listChannels, putChannelSecret, setChannelModel, setWatched } from './channel-store.ts'
 import { isChannelId } from './channels.ts'
@@ -9,6 +10,7 @@ import { recentThreads, threadTranscripts } from './db.ts'
 import type { Env } from './env.ts'
 import { homeView, visibleChannels } from './home.ts'
 import { DEFAULT_MODEL, MODELS } from './models.ts'
+import { openFollows } from './pr-follow-store.ts'
 import { createRoutine, deleteRoutine, listRoutines, listRuns, setRoutineStatus, updateRoutine } from './routine-store.ts'
 import { isRoutineId } from './routines.ts'
 import { isPublicChannel } from './search.ts'
@@ -21,6 +23,7 @@ import { checkUiChannel, checkUiRoutine, checkWrite, isThreadTs, isTranscriptKey
  * rules are in src/ui.ts. The pages are plain HTML and JS in ui/, imported as text.
  *
  *   /ui/                 recent threads           GET  /ui/api/threads
+ *                        the board (no page)      GET  /ui/api/board?limit=  (src/board.ts)
  *   /ui/follow?channel=&thread=   a thread's transcript: its R2 backups and the live turn
  *                                                 GET  /ui/api/follow, /ui/api/transcript
  *   /ui/routines         every routine            GET/POST /ui/api/routines, GET /ui/api/routines/runs
@@ -77,6 +80,21 @@ async function api(request: Request, env: Env, url: URL, email: string): Promise
         return json({ ok: true, email, models: MODELS, defaultModel: DEFAULT_MODEL })
       case '/threads':
         return json({ ok: true, threads: await recentThreads(env, 100) })
+      case '/board': {
+        // One call for a Chief of Staff: what every recent thread waits on (src/board.ts).
+        const [threads, prs] = await Promise.all([recentThreads(env, boardLimit(q.get('limit'))), openFollows(env)])
+        const views = await Promise.all(
+          threads.map((t) =>
+            threadStub(env, t.channel, t.thread_ts)
+              .boardView()
+              .catch((err: Error) => {
+                console.warn(`board: could not read ${t.channel}:${t.thread_ts}:`, err.message)
+                return null
+              }),
+          ),
+        )
+        return json({ ok: true, items: buildBoard(threads, views, prs, uiOrigin(env)) })
+      }
       case '/follow': {
         const channel = q.get('channel') ?? ''
         const thread = q.get('thread') ?? ''

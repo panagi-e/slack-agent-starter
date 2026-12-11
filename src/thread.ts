@@ -37,6 +37,7 @@
  *    src/code-channels.ts rule 6) is posted the first time only, however many turns ask for it.
  */
 
+import { snippet, type LastTurn, type ThreadBoardView } from './board.ts'
 import type { SlackFileRef } from './files.ts'
 import { describeModel, modelChoices, resolveModel, type ModelAlias, type ModelCommand } from './models.ts'
 
@@ -91,6 +92,10 @@ export interface ThreadData {
   historyUnread?: boolean
   /** The once-only notes this thread has been given (rule 10). */
   notes?: string[]
+  /** The opening words of the message that started the thread, for the board (src/board.ts). */
+  title?: string
+  /** How the newest finished turn ended, for the board (src/board.ts). */
+  last?: LastTurn
 }
 
 export interface RunningTurn {
@@ -131,6 +136,9 @@ function noteChannelModel(data: ThreadData, channelModel: ChannelModel) {
 }
 
 /** The model the thread's next turn runs on (rules 5 and 9). */
+/** How much of the opening message the board keeps as the thread's title. */
+const TITLE_CHARS = 120
+
 export function threadModel(data: ThreadData): ModelAlias {
   return resolveModel(data.model, data.channelModel)
 }
@@ -164,6 +172,7 @@ export function accept(data: ThreadData, msg: SlackMessage, opts: Clock & { ment
   noteChannelModel(data, opts.channelModel)
   data.lastActivityAt = opts.now
   const firstTurn = !data.known || data.historyUnread === true
+  if (!data.known && data.title === undefined) data.title = snippet(msg.text, TITLE_CHARS)
   data.known = true
 
   if (data.running && canJoinRunningTurn(data, msg)) {
@@ -270,6 +279,8 @@ export type FinishResult =
 export interface Outcome {
   answered: boolean
   taken?: string[]
+  /** How the turn ended, kept for the board (src/board.ts). Unset leaves the last one as it was. */
+  last?: LastTurn
 }
 
 /**
@@ -283,6 +294,7 @@ export function finish(data: ThreadData, turnId: string, opts: Clock & Partial<O
   data.running = null
   data.historyUnread = undefined
   data.lastActivityAt = opts.now
+  if (opts.last) data.last = opts.last
   const { folded, returned } = settleInbox(running.inbox ?? [], { answered: opts.answered ?? false, taken: opts.taken })
   data.pending.unshift(...returned)
   return { accepted: true, next: takePending(data, opts), statusTs: running.statusTs, stoppedBy: running.stopRequestedBy, folded }
@@ -372,6 +384,18 @@ export function acceptRoutineRun(
 ): AcceptResult {
   if (opts.model && !data.known) data.model = opts.model
   return accept(data, msg, { ...opts, mention: true })
+}
+
+/** Read-only: what the board shows for this thread (src/board.ts). */
+export function boardView(data: ThreadData | undefined): ThreadBoardView | null {
+  if (!data?.known) return null
+  const r = data.running
+  return {
+    running: r ? { startedAt: r.startedAt, stopping: Boolean(r.stopRequestedBy) } : null,
+    queued: data.pending.length,
+    title: data.title ?? null,
+    last: data.last ?? null,
+  }
 }
 
 export type AlarmResult =

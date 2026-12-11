@@ -7,6 +7,7 @@ import {
   accept,
   acceptRoutineRun,
   authorView,
+  boardView,
   afterPause,
   applyModelCommand,
   emptyThread,
@@ -32,6 +33,7 @@ import {
 } from './thread.ts'
 import type { ModelAlias, ModelCommand } from './models.ts'
 import { enqueueTurn } from './turn.ts'
+import type { ThreadBoardView } from './board.ts'
 import { appendLive, type LiveEntry, type LiveLog, type LiveView } from './live.ts'
 
 /** How soon the alarm retries a turn whose job could not be queued. */
@@ -142,6 +144,11 @@ export class ThreadState extends DurableObject<Env> {
   /** Read-only: what a progress report from the sandbox needs, follow-ups for the turn included. */
   async progress(turnId: string): Promise<ProgressView> {
     return progressView(await this.ctx.storage.get<ThreadData>('thread'), turnId)
+  }
+
+  /** Read-only: the thread's line on the board (src/board.ts). Null for a thread the bot never took. */
+  async boardView(): Promise<ThreadBoardView | null> {
+    return boardView(await this.ctx.storage.get<ThreadData>('thread'))
   }
 
   /** Read-only: the running turn's search permission, for the search door (rule 8). */
