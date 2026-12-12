@@ -486,6 +486,10 @@ In `wrangler.jsonc` under `vars`. Run `npm run deploy` after you change one.
   and put Access on `UI_HOST` only; `curl <worker>/` must answer "slack-agent is running".
 - **The Home tab is empty or says "This is still being worked on":** reinstall the app from the
   manifest (it turns on `home_tab_enabled` and subscribes to `app_home_opened`).
+- **No suggested prompts at the top of the agent's Messages tab:** they are set by the Worker
+  (`src/suggestions.ts`) when the tab opens and when you switch channels, and change to fit the
+  channel you are viewing. Slack ignores them while the manifest still has static
+  `agent_view.suggested_prompts`, so update the app from `slack-manifest.json` (no static prompts).
 - **"Invalid API key" from Claude:** the Claude secret is wrong or expired. Run
   `npx wrangler secret put CLAUDE_CODE_OAUTH_TOKEN` (or `ANTHROPIC_API_KEY`) again. A stored
   `ANTHROPIC_API_KEY` always wins, so if you meant to use a plan token, also run
