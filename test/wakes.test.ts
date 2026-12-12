@@ -9,8 +9,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { buildPrompt } from '../src/prompt.ts'
 import { accept, abortStart, emptyThread, type ThreadData } from '../src/thread.ts'
 import { sweepWakes } from '../src/wake-fire.ts'
-import { cancelWake, claimWake, createWake, dueWakeRows, pendingWakes, releaseWake } from '../src/wake-store.ts'
-import { checkDue, checkWakeAction, parseDuration, resolveWhen, wakeNote, wakePrompt } from '../src/wakes.ts'
+import { cancelWake, checkWakeDayCap, claimWake, createWake, dueWakeRows, firedWakesOn, pendingWakes, releaseWake } from '../src/wake-store.ts'
+import { cappedNote, checkDue, checkWakeAction, MAX_WAKES_PER_DAY, parseDuration, resolveWhen, utcDay, wakeNote, wakePrompt } from '../src/wakes.ts'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const { parseArgs, run } = await import(pathToFileURL(join(root, 'box', 'tools.mjs')).href)
@@ -43,6 +43,12 @@ test('when: --in, a wall time in a time zone, a dated wall time, and an ISO time
   assert.match(r({ at: '25:00' }), /error/)
   assert.match(r({ at: 'tomorrow' }), /error/)
   assert.equal(r({ at: '2026-12-12T09:00' }, 'Europe/Paris'), '2026-12-12T08:00:00.000Z', 'no zone: a wall time in the time zone')
+})
+
+test('rule 3 in src/wakes.ts states the same minimum the code checks', () => {
+  const src = readFileSync(join(root, 'src/wakes.ts'), 'utf8')
+  assert.match(src, /MIN_AHEAD_MS = 1 \* MINUTE/)
+  assert.match(src, /`--in` a duration \(1m to 30d/)
 })
 
 test('a wake is at least a minute and at most 30 days ahead', () => {
@@ -135,13 +141,18 @@ test('a failed wake goes back to pending, and after three tries it is failed', a
 // ---------------------------------------------------------------------------------------------
 // The sweep.
 
-function fakeWorld(db: { DB: D1Database }, opts: { failPost?: boolean } = {}) {
+function fakeWorld(db: { DB: D1Database }, opts: { failPost?: boolean; failAccepts?: number } = {}) {
+  let failAccepts = opts.failAccepts ?? 0
   const threads = new Map<string, ThreadData>()
   const sent: unknown[] = []
   const slack: Array<{ method: string; body: Record<string, unknown> }> = []
   let ts = 300
   const stub = (name: string) => ({
     async accept(channel: string, threadTs: string, origin: string, msg: never, mention: boolean, channelModel: never) {
+      if (failAccepts > 0) {
+        failAccepts--
+        throw new Error('Durable Object reset')
+      }
       const data = threads.get(name) ?? emptyThread(channel, threadTs, origin)
       threads.set(name, data)
       return accept(data, msg, { mention, channelModel, now: Date.now(), newTurnId: () => `turn-${name}` })
@@ -198,6 +209,66 @@ test('a wake Slack refuses retries, and the third failure tells the thread', asy
   assert.equal(world.sent.length, 0)
   assert.ok(world.slack.some((c) => String(c.body.text).startsWith(':warning: I could not wake up')))
   assert.equal((await dueWakeRows(db, NOW + 3600_000)).length, 0, 'failed, not pending')
+})
+
+test('a retry after the note was posted does not post "Back as planned" again', async () => {
+  const { env: db } = fakeD1()
+  await createWake(db, newWake(A, NOW + 60_000), NOW)
+  const world = fakeWorld(db, { failAccepts: 1 })
+  await withFetch(world.fetchImpl as typeof fetch, () => sweepWakes(world.env, NOW + 90_000))
+  assert.equal(world.sent.length, 0, 'the first try failed after posting')
+  await withFetch(world.fetchImpl as typeof fetch, () => sweepWakes(world.env, NOW + 180_000))
+  assert.equal(world.sent.length, 1, 'the retry started the turn')
+  const notes = world.slack.filter((c) => c.method === 'chat.postMessage' && String(c.body.text).includes('Back as planned'))
+  assert.equal(notes.length, 1, 'the note was posted once')
+})
+
+// ---------------------------------------------------------------------------------------------
+// The daily cap (rule 6).
+
+function addFired(sqlite: DatabaseSync, t: { channel: string; threadTs: string }, firedAt: number, n: number) {
+  for (let i = 0; i < n; i++) {
+    sqlite
+      .prepare("INSERT INTO wakes (id, channel, thread_ts, origin, note, created_by, due_at, status, attempts, created_at, fired_at) VALUES (?, ?, ?, 'o', 'n', NULL, ?, 'fired', 0, ?, ?)")
+      .run(`fired${String(i).padStart(5, '0')}`, t.channel, t.threadTs, firedAt, firedAt, firedAt)
+  }
+}
+
+test('the cap counts in UTC days and is 6, like followed PRs', () => {
+  assert.equal(MAX_WAKES_PER_DAY, 6)
+  const d = utcDay(at('2026-12-10T23:59:00Z'))
+  assert.equal(d.day, '2026-12-10')
+  assert.equal(d.end - d.start, 24 * 3600_000)
+  assert.equal(utcDay(at('2026-12-11T00:00:00Z')).day, '2026-12-11')
+  assert.match(cappedNote({ note: '<!here> x' }), /woke itself 6 times today \(UTC\).*&lt;!here&gt;.*@mention me to go on/)
+})
+
+test('setting a seventh wake on one UTC day is refused with a clear message; another day is fine', async () => {
+  const { sqlite, env } = fakeD1()
+  addFired(sqlite, A, NOW - 3600_000, 2)
+  for (let i = 0; i < 4; i++) await createWake(env, newWake(A, NOW + (i + 1) * 3600_000), NOW)
+  assert.equal(await firedWakesOn(env, A, NOW), 2)
+  const err = await checkWakeDayCap(env, A, NOW + 6 * 3600_000)
+  assert.match(String(err), /already has 6 wakes on 2026-12-10 \(UTC\)/)
+  assert.equal(await checkWakeDayCap(env, A, NOW + 24 * 3600_000), null, 'the next day is fine')
+  assert.equal(await checkWakeDayCap(env, B, NOW + 6 * 3600_000), null, 'another thread has its own cap')
+})
+
+test('a wake over the cap is not fired: marked capped, one note a day, no turn', async () => {
+  const { sqlite, env: db } = fakeD1()
+  addFired(sqlite, A, NOW, MAX_WAKES_PER_DAY)
+  await createWake(db, newWake(A, NOW + 60_000), NOW)
+  await createWake(db, newWake(A, NOW + 120_000), NOW)
+  const world = fakeWorld(db)
+  await withFetch(world.fetchImpl as typeof fetch, () => sweepWakes(world.env, NOW + 90_000))
+  await withFetch(world.fetchImpl as typeof fetch, () => sweepWakes(world.env, NOW + 150_000))
+  assert.equal(world.sent.length, 0, 'no turn started')
+  const posts = world.slack.filter((c) => c.method === 'chat.postMessage')
+  assert.equal(posts.length, 1, 'one note that day, nothing posted as "Back as planned"')
+  assert.match(String(posts[0]!.body.text), /woke itself 6 times today/)
+  const statuses = sqlite.prepare("SELECT status FROM wakes WHERE id NOT LIKE 'fired%'").all().map((r) => (r as { status: string }).status)
+  assert.deepEqual(statuses, ['capped', 'capped'])
+  assert.equal(await firedWakesOn(db, A, NOW), MAX_WAKES_PER_DAY, 'capped wakes do not count as fired')
 })
 
 // ---------------------------------------------------------------------------------------------

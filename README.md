@@ -228,7 +228,8 @@ gets a token for the memory repo; see [Memory](#memory).
 - **Wakes bring a thread back once.** Claude runs `node ~/.agent/tools.mjs wake create --in 2h --note "…"`
   (or `--at 15:00`); `/sandbox/wakes` stores it in D1 under the token's thread. The same every-minute
   Cron Trigger fires it: a note in the thread, then a turn there like a mention. At most 10 pending
-  per thread and 30 days ahead.
+  per thread, 30 days ahead, and 6 wakes per thread per day (UTC); over that, Claude is told no, and
+  a wake that slips past is skipped with one note in the thread.
 - **It follows the PRs it opens.** After `gh pr create`, Claude runs `node ~/.agent/tools.mjs
   follow-pr <link>`, and the Worker records the PR against the thread in D1. GitHub's webhook then
   wakes that thread when CI fails or a person reviews or comments, and says so when the PR is merged

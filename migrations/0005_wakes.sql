@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS wakes (
   -- Who was talking to the bot when it set the wake (a Slack user id).
   created_by TEXT,
   due_at INTEGER NOT NULL,
-  -- 'pending', 'fired', 'cancelled' or 'failed'.
+  -- 'pending', 'fired', 'cancelled', 'failed' or 'capped' (0006, src/wakes.ts rule 6).
   status TEXT NOT NULL DEFAULT 'pending',
   -- Tries that failed before the thread took the wake; three and it is 'failed'.
   attempts INTEGER NOT NULL DEFAULT 0,

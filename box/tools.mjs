@@ -90,7 +90,7 @@ export const HELP = {
     'wake create (--in 2h | --at 15:00 | --at "2026-12-12 09:00") --note "What to do then" [--tz Area/City] [--dry-run]',
     'wake list | cancel <id>',
     'Use when: you need to come back to THIS thread later, once (a deploy, a job, a promise to check). The note is for',
-    'your future self: write what to check and what to reply. For something that repeats, make a routine. At most 10 pending.',
+    'your future self: write what to check and what to reply. For something that repeats, make a routine. At most 10 pending, 6 a day (UTC).',
     'Example: node ~/.agent/tools.mjs wake create --in 2h --note "Check the deploy of owner/repo finished; reply with its status"',
   ],
   'follow-pr': [

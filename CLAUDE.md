@@ -69,8 +69,9 @@ paste a secret into the chat; secrets go in `.env.setup`.
   the tools token and every query is scoped to it. The every-minute sweep claims a due wake with one
   conditional `UPDATE` and wakes the thread through its Durable Object like a mention; a failure
   before the thread takes it goes back to pending, three tries, then one note. Unlike routines, wakes
-  ARE capped (10 pending per thread, 30 days ahead), so a turn that sets one every turn cannot pile
-  them up. Claude's note is escaped for Slack and fenced in the prompt. A pending wake is open work
+  ARE capped (10 pending per thread, 30 days ahead, 6 wake-started turns per thread per UTC day, like
+  followed PRs), so a turn that sets one every turn cannot pile them up. The "Back as planned" note's
+  ts is stored, so a retry never posts it twice. Claude's note is escaped for Slack and fenced in the prompt. A pending wake is open work
   for the thread's top-message status.
 - Following PRs (`src/pr-follow.ts` rules, `src/pr-follow-store.ts` D1, `src/pr-follow-fire.ts` the
   webhook and the sweep, `box/tools.mjs follow-pr`): `POST /github/webhook` checks GitHub's

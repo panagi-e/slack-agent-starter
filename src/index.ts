@@ -15,7 +15,7 @@ import { githubWebhook, sweepPrFollows } from './pr-follow-fire.ts'
 import { followPr, threadHasActiveFollow, unfollowPr } from './pr-follow-store.ts'
 import { sweepRoutines } from './routine-fire.ts'
 import { sweepWakes } from './wake-fire.ts'
-import { cancelWake, createWake, pendingWakes } from './wake-store.ts'
+import { cancelWake, checkWakeDayCap, createWake, pendingWakes } from './wake-store.ts'
 import { checkDue, checkWakeAction, MAX_PENDING, resolveWhen, wakeView } from './wakes.ts'
 import { createRoutine, deleteRoutine, listRoutines, setRoutineStatus } from './routine-store.ts'
 import { checkRoutineAction, checkTimezone, findSameRoutine, formatRunTime, parseCron, previewRuns, routineView } from './routines.ts'
@@ -597,6 +597,11 @@ async function sandboxWakes(request: Request, env: Env) {
   const pending = await pendingWakes(env, thread)
   if (pending.length >= MAX_PENDING) {
     return Response.json({ ok: false, error: `this thread already has ${MAX_PENDING} pending wakes`, hint: 'Cancel one with `wake cancel <id>` first.' }, { status: 409 })
+  }
+  // Rule 6: at most MAX_WAKES_PER_DAY wakes per thread per UTC day.
+  const capped = await checkWakeDayCap(env, thread, due.value)
+  if (capped) {
+    return Response.json({ ok: false, error: capped, hint: 'Pick another day, cancel one with `wake cancel <id>`, or tell the person to @mention you when it is time.' }, { status: 409 })
   }
   const wake = await createWake(env, { channel, threadTs, origin: url(request), note: action.note, createdBy: view.author ?? null, dueAt: due.value }, now)
   console.log(`turn ${turnId} set wake ${wake.id} for ${new Date(wake.due_at).toISOString()}`)

@@ -71,7 +71,8 @@ leave it for later.
   or `--at "2026-12-12 09:00"` also work; `--dry-run` shows when it would fire.
 - The note is for your future self, who sees only this thread: say what to check and what to reply.
 - Tell the person when you will be back. `wake list` shows this thread's wakes; `wake cancel <id>`
-  stops one. At most 10 pending per thread and 30 days ahead; for something that repeats, use a routine.
+  stops one. At most 10 pending per thread, 30 days ahead, and 6 wakes per thread per day (UTC); for
+  something that repeats, use a routine.
 
 ## Code channels (Slack beta)
 

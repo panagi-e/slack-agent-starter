@@ -6,12 +6,19 @@
  *  2. A wake fires once. The every-minute Cron Trigger claims it with one conditional UPDATE, so an
  *     overlapping sweep cannot fire it twice; then it wakes the thread through its Durable Object
  *     like a mention, so it waits behind a running turn or joins it (src/thread.ts).
- *  3. When it is due: `--in` a duration (5m to 30d), or `--at` a wall time in the person's time zone
+ *  3. When it is due: `--in` a duration (1m to 30d, as MIN_AHEAD_MS and MAX_AHEAD_MS say), or `--at` a wall time in the person's time zone
  *     (HH:MM, the next one; or YYYY-MM-DD HH:MM), or an ISO time with Z or an offset.
  *  4. A thread holds at most MAX_PENDING wakes, and none more than 30 days ahead: a wake is a turn,
  *     and a loop that sets one every turn must not pile them up.
  *  5. A failure before the thread takes the wake retries next minute, three times, then says so in
- *     the thread. Claude's note is escaped for Slack and fenced in the prompt as its own words.
+ *     the thread. The "Back as planned" note is posted once: its ts is stored (note_ts), and a retry
+ *     reuses it rather than posting it again. Claude's note is escaped for Slack and fenced in the
+ *     prompt as its own words.
+ *  6. AT MOST MAX_WAKES_PER_DAY WAKE-STARTED TURNS PER THREAD PER DAY (UTC), like the cap on
+ *     followed PRs (src/pr-follow.ts rule 6). Setting a wake on a day that already has that many
+ *     (fired that day, or pending and due that day) is refused, and Claude is told why. If one slips
+ *     past (a race), the sweep does not fire it: it is marked 'capped', and the thread gets one note
+ *     that day, "@mention me to go on". A person can always carry on by talking in the thread.
  */
 import { checkTimezone, escapeSlack, formatRunTime, nextRunAt, parseCron, type Checked } from './routines.ts'
 
@@ -21,6 +28,8 @@ const MINUTE = 60_000
 export const MIN_AHEAD_MS = 1 * MINUTE
 export const MAX_AHEAD_MS = 30 * 24 * 60 * MINUTE
 export const MAX_ATTEMPTS = 3
+export const MAX_WAKES_PER_DAY = 6
+const DAY = 24 * 60 * MINUTE
 
 export type WakeAction =
   | { action: 'create'; note: string; in?: string; at?: string; timezone?: string; dryRun?: boolean }
@@ -92,7 +101,7 @@ function wallTime(expr: string, timeZone: string, now: number, asked: string): C
   return { ok: true, value: t }
 }
 
-/** The due time must be at least a minute ahead and at most 30 days (rule 4). */
+/** The due time must be at least a minute ahead and at most 30 days (rules 3 and 4). */
 export function checkDue(due: number, now: number): Checked<number> {
   if (due < now + MIN_AHEAD_MS) return { ok: false, error: 'That time is in the past or less than a minute away.' }
   if (due > now + MAX_AHEAD_MS) return { ok: false, error: 'A wake can be at most 30 days ahead. For something that repeats, make a routine.' }
@@ -138,6 +147,25 @@ export interface WakeRow {
   attempts: number
   created_at: number
   fired_at: number | null
+  /** The ts of the "Back as planned" note, once posted (rule 5). */
+  note_ts: string | null
+}
+
+/** The UTC day a time falls in (rule 6): its name, and its start and end in ms. */
+export function utcDay(ms: number): { day: string; start: number; end: number } {
+  const start = Math.floor(ms / DAY) * DAY
+  return { day: new Date(start).toISOString().slice(0, 10), start, end: start + DAY }
+}
+
+/** What Claude reads when a new wake would go over the daily cap (rule 6). */
+export function dayCapError(day: string): string {
+  return `this thread already has ${MAX_WAKES_PER_DAY} wakes on ${day} (UTC), the most a thread may wake itself in a day`
+}
+
+/** Posted once in the thread on a day a wake was skipped for the cap (rule 6). */
+export function cappedNote(r: Pick<WakeRow, 'note'>): string {
+  const note = r.note.length > 200 ? `${r.note.slice(0, 200)}…` : r.note
+  return `:alarm_clock: This thread already woke itself ${MAX_WAKES_PER_DAY} times today (UTC), so I skipped "${escapeSlack(note.replace(/\s+/g, ' '))}". @mention me to go on.`
 }
 
 /** One wake as the sandbox sees it. */
