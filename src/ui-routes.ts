@@ -2,13 +2,15 @@ import APP_JS from '../ui/app.js'
 import SHELL from '../ui/page.html'
 import STYLE from '../ui/style.css'
 import TRANSCRIPT_JS from '../ui/transcript.js'
-import { accessIdentity } from './access.ts'
+import { boardLimit, buildBoard } from './board.ts'
+import { accessIdentity, SERVICE_TOKEN_ROUTE, serviceTokenAllows } from './access.ts'
 import { deleteChannelSecret, listChannels, putChannelSecret, setChannelModel, setWatched } from './channel-store.ts'
 import { isChannelId } from './channels.ts'
 import { recentThreads, threadTranscripts } from './db.ts'
 import type { Env } from './env.ts'
 import { homeView, visibleChannels } from './home.ts'
 import { DEFAULT_MODEL, MODELS } from './models.ts'
+import { openFollows } from './pr-follow-store.ts'
 import { createRoutine, deleteRoutine, listRoutines, listRuns, setRoutineStatus, updateRoutine } from './routine-store.ts'
 import { isRoutineId } from './routines.ts'
 import { isPublicChannel } from './search.ts'
@@ -21,6 +23,7 @@ import { checkUiChannel, checkUiRoutine, checkWrite, isThreadTs, isTranscriptKey
  * rules are in src/ui.ts. The pages are plain HTML and JS in ui/, imported as text.
  *
  *   /ui/                 recent threads           GET  /ui/api/threads
+ *                        the board (no page)      GET  /ui/api/board?limit=  (src/board.ts)
  *   /ui/follow?channel=&thread=   a thread's transcript: its R2 backups and the live turn
  *                                                 GET  /ui/api/follow, /ui/api/transcript
  *   /ui/routines         every routine            GET/POST /ui/api/routines, GET /ui/api/routines/runs
@@ -46,6 +49,12 @@ export async function uiRoute(request: Request, env: Env): Promise<Response> {
   if (!who.ok) {
     console.warn(`ui refused ${url.pathname}: ${who.error}`)
     return isApi ? json({ ok: false, error: who.error }, who.status) : new Response(`${who.error}\n`, { status: who.status, headers: uiHeaders('text/plain; charset=utf-8') })
+  }
+  // Rule 4 in src/access.ts: a service token reads the board and nothing else.
+  if (!serviceTokenAllows(who.identity, request.method, url.pathname)) {
+    const error = `An Access service token may only GET ${SERVICE_TOKEN_ROUTE}.`
+    console.warn(`ui refused ${request.method} ${url.pathname}: service token ${who.identity.email}`)
+    return isApi ? json({ ok: false, error }, 403) : new Response(`${error}\n`, { status: 403, headers: uiHeaders('text/plain; charset=utf-8') })
   }
   const email = who.identity.email
 
@@ -77,6 +86,21 @@ async function api(request: Request, env: Env, url: URL, email: string): Promise
         return json({ ok: true, email, models: MODELS, defaultModel: DEFAULT_MODEL })
       case '/threads':
         return json({ ok: true, threads: await recentThreads(env, 100) })
+      case '/board': {
+        // One call for a Chief of Staff: what every recent thread waits on (src/board.ts).
+        const [threads, prs] = await Promise.all([recentThreads(env, boardLimit(q.get('limit'))), openFollows(env)])
+        const views = await Promise.all(
+          threads.map((t) =>
+            threadStub(env, t.channel, t.thread_ts)
+              .boardView()
+              .catch((err: Error) => {
+                console.warn(`board: could not read ${t.channel}:${t.thread_ts}:`, err.message)
+                return null
+              }),
+          ),
+        )
+        return json({ ok: true, items: buildBoard(threads, views, prs, uiOrigin(env)) })
+      }
       case '/follow': {
         const channel = q.get('channel') ?? ''
         const thread = q.get('thread') ?? ''

@@ -12,6 +12,10 @@
  *    (https://<team>.cloudflareaccess.com/cdn-cgi/access/certs), issued by that team, for this
  *    application's AUD tag, and inside its time window.
  * 3. WHO IT IS COMES FROM THE JWT. The page shows the email, and changes record it as `updated_by`.
+ * 4. A SERVICE TOKEN READS ONLY THE BOARD. A JWT with no `email` but a `common_name` comes from an
+ *    Access service token (a script or a local agent, not a person). It may only `GET /ui/api/board`;
+ *    every other page and API route, reads and writes alike, is refused (`serviceTokenAllows`). So
+ *    a leaked board token cannot change routines, channel settings or secrets, nor read transcripts.
  *
  * The checks are plain functions (tested without the network); `accessKeys` is the one fetch.
  */
@@ -25,6 +29,8 @@ export interface AccessConfig {
 export interface AccessIdentity {
   /** The signed-in person's email, or a service token's name. */
   email: string
+  /** True for an Access service token (rule 4): it may only read the board. */
+  service: boolean
 }
 
 export type AccessResult = { ok: true; identity: AccessIdentity } | { ok: false; status: number; error: string }
@@ -93,8 +99,18 @@ export async function verifyAccessJwt(
 
   const claimError = checkClaims(claims, config, nowSeconds)
   if (claimError) return refuse(claimError)
-  const email = typeof claims.email === 'string' && claims.email ? claims.email : typeof claims.common_name === 'string' ? claims.common_name : ''
-  return { ok: true, identity: { email: email || 'unknown' } }
+  const person = typeof claims.email === 'string' && claims.email ? claims.email : ''
+  const service = !person && typeof claims.common_name === 'string' && claims.common_name ? claims.common_name : ''
+  return { ok: true, identity: { email: person || service || 'unknown', service: Boolean(service) } }
+}
+
+/** Rule 4: the one thing a service token may do. */
+export const SERVICE_TOKEN_ROUTE = '/ui/api/board'
+
+/** Rule 4: true when this identity may make this request. A person may make any; a service token only GET the board. */
+export function serviceTokenAllows(identity: AccessIdentity, method: string, pathname: string): boolean {
+  if (!identity.service) return true
+  return method === 'GET' && pathname === SERVICE_TOKEN_ROUTE
 }
 
 /** The issuer, audience and time window. Null when they are fine, else what is wrong. */

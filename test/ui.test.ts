@@ -91,6 +91,10 @@ test('every /ui path goes through the Access check before anything else', () => 
   const body = routes.slice(routes.indexOf('export async function uiRoute'))
   assert.ok(body.indexOf('accessIdentity(') < body.indexOf('api(request'))
   assert.ok(body.indexOf('accessIdentity(') < body.indexOf('APP_JS'))
+  // Rule 4 in src/access.ts: the service-token limit comes before any route answers.
+  assert.ok(body.indexOf('accessIdentity(') < body.indexOf('serviceTokenAllows('))
+  assert.ok(body.indexOf('serviceTokenAllows(') < body.indexOf('api(request'))
+  assert.ok(body.indexOf('serviceTokenAllows(') < body.indexOf('APP_JS'))
   const index = readFileSync(join(root, 'src', 'index.ts'), 'utf8')
   assert.match(index, /url\.pathname === '\/ui' \|\| url\.pathname\.startsWith\('\/ui\/'\)\) return uiRoute/)
 })

@@ -1,3 +1,4 @@
+import type { OpenPr } from './board.ts'
 import { dbAll, dbChanges, dbFirst } from './db.ts'
 import type { Env } from './env.ts'
 import { MAX_PENDING_LINES, WAKE_DELAY_MS, type PrRef, type WakeCounter } from './pr-follow.ts'
@@ -94,6 +95,11 @@ export async function threadHasActiveFollow(env: DbEnv, thread: { channel: strin
     thread.threadTs,
   )
   return Boolean(row)
+}
+
+/** Every PR still followed, for the board (src/board.ts): which threads have a PR left open. */
+export async function openFollows(env: DbEnv): Promise<OpenPr[]> {
+  return dbAll<OpenPr>(env, "SELECT channel, thread_ts, url, title FROM pr_follows WHERE status = 'active' LIMIT 500")
 }
 
 /** The PRs a thread still follows, for the turn's prompt (what is open here). */

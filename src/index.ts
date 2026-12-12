@@ -12,6 +12,7 @@ import { parseModelCommand } from './models.ts'
 import { appBotLogin, getPull, parseRepo } from './github.ts'
 import { checkFollowAction, followRefusal, prName } from './pr-follow.ts'
 import { githubWebhook, sweepPrFollows } from './pr-follow-fire.ts'
+import { lastTurn } from './board.ts'
 import { followPr, threadHasActiveFollow, unfollowPr } from './pr-follow-store.ts'
 import { sweepRoutines } from './routine-fire.ts'
 import { sweepWakes } from './wake-fire.ts'
@@ -282,10 +283,11 @@ async function sandboxCallback(request: Request, env: Env) {
   // is lost rather than retried, and the thread is told so.
   // `taken` only says which follow-ups Claude read; the thread counts only ones it handed this turn.
   const taken = Array.isArray(body.taken) ? body.taken.filter((t): t is string => typeof t === 'string').slice(0, 200) : []
-  const claim = await threadStub(env, channel, threadTs).finish(turnId, { answered: body.ok === true, taken })
+  const stopped = !body.ok && body.stopped === true
+  const last = lastTurn({ ok: body.ok === true, stopped, text: body.text, error: body.error }, Date.now())
+  const claim = await threadStub(env, channel, threadTs).finish(turnId, { answered: body.ok === true, taken, last })
   if (!claim.accepted) return Response.json({ ok: true, duplicate: true })
 
-  const stopped = !body.ok && body.stopped === true
   const text = body.ok
     ? body.text?.trim() || '_(no reply text)_'
     : stopped

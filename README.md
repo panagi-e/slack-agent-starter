@@ -437,6 +437,53 @@ sees every channel, private ones included, so keep its Access policy to yourself
 The App Home tab in Slack is for everyone in the workspace, so it lists only public channels' threads
 and routines, plus the viewer's own DM with the bot.
 
+### The board, for a Chief of Staff
+
+`GET /ui/api/board` gives one line per recent thread saying what it waits on, so a coordinator
+agent (a "Chief of Staff", often a local Claude Code session) can see every Slack session in one
+call instead of reading each thread. The rules are in `src/board.ts`. Each line has a `state`, most
+urgent first:
+
+| `state` | Means |
+|---|---|
+| `working` | A turn runs now |
+| `queued` | Messages wait for a turn |
+| `waiting_on_you` | The last turn ended on a question, failed or was stopped |
+| `pr_open` | The thread follows a PR that is not merged or closed |
+| `done` | Nothing left open |
+
+Each line also has the thread's opening words (`title`), the start of its last reply
+(`last_reply`, `last_outcome`), its open PRs, a `slack_url` to the thread and a `follow_url` to its
+transcript. `?limit=` takes 1 to 100 (50 by default). A thread shows once its first turn has a
+backup.
+
+The board only reads. To answer a thread, post in it (with an @mention of the bot unless the
+channel is watched), for example from the coordinator through the Slack MCP: that starts the next
+turn in the same session.
+
+To let a script or a local agent call it, make an Access **service token** (Zero Trust > Access >
+Service credentials), add a policy to the UI's Access application with the action **Service Auth**
+that includes that token, and send both headers:
+
+```sh
+curl -s https://<UI_HOST>/ui/api/board?limit=30 \
+  -H "CF-Access-Client-Id: $CF_ACCESS_CLIENT_ID" \
+  -H "CF-Access-Client-Secret: $CF_ACCESS_CLIENT_SECRET" | jq '.items[] | {state, title, slack_url}'
+```
+
+**What the service token can reach.** Access on its own would let a service token in your UI
+application's policy call every `/ui/api` route, writes included: routines, channel settings and
+channel secrets. The Worker therefore limits it (rule 4 in `src/access.ts`): a JWT from a service
+token (it has no `email`, only a `common_name`) may only `GET /ui/api/board`. Every other page and
+API route, reads and writes alike, answers 403 to it.
+
+Why the Worker and not a separate Access application for `/ui/api/board`: a second application
+has its own AUD tag, and the Worker accepts only `ACCESS_AUD`, so its tokens would be refused. The
+limit in the Worker does the same job with one application.
+
+The board still shows every channel's threads, private ones included, so keep the token on your
+own machine.
+
 ## Transcript backups
 
 Every turn's transcript is copied to the R2 bucket `slack-agent-transcripts` and **never deleted**:

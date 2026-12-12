@@ -1,7 +1,7 @@
 // The web UI's sign-in check (src/access.ts): a Cloudflare Access JWT, checked by the Worker too.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { accessConfig, accessIdentity, checkClaims, normaliseTeamDomain, verifyAccessJwt, type AccessJwk } from '../src/access.ts'
+import { accessConfig, accessIdentity, checkClaims, normaliseTeamDomain, serviceTokenAllows, verifyAccessJwt, type AccessJwk } from '../src/access.ts'
 
 const ISSUER = 'https://myteam.cloudflareaccess.com'
 const AUD = 'a'.repeat(64)
@@ -56,7 +56,7 @@ test('rule 2: a JWT signed by the team, for this app, in its window, lets the pe
   const { privateKey, jwk } = await keyPair('k1')
   const token = await sign(privateKey, good)
   const result = await verifyAccessJwt(token, CONFIG, async () => [jwk], NOW)
-  assert.deepEqual(result, { ok: true, identity: { email: 'me@example.com' } })
+  assert.deepEqual(result, { ok: true, identity: { email: 'me@example.com', service: false } })
   // A string aud is fine too.
   assert.equal((await verifyAccessJwt(await sign(privateKey, { ...good, aud: AUD }), CONFIG, async () => [jwk], NOW)).ok, true)
 })
@@ -102,4 +102,32 @@ test('the claim checks allow a minute of clock skew and no more', () => {
   assert.equal(checkClaims({ ...good, exp: NOW - 30 }, CONFIG, NOW), null)
   assert.match(checkClaims({ ...good, exp: NOW - 61 }, CONFIG, NOW) ?? '', /expired/)
   assert.match(checkClaims({ ...good, exp: undefined }, CONFIG, NOW) ?? '', /expired/)
+})
+
+test('rule 4: a service token (no email, a common_name) is marked as one; a person is not', async () => {
+  const { privateKey, jwk } = await keyPair('k1')
+  const { email: _, ...noEmail } = good
+  const svc = await verifyAccessJwt(await sign(privateKey, { ...noEmail, common_name: 'fakeclientid.access', sub: '' }), CONFIG, async () => [jwk], NOW)
+  assert.deepEqual(svc, { ok: true, identity: { email: 'fakeclientid.access', service: true } })
+  const both = await verifyAccessJwt(await sign(privateKey, { ...good, common_name: 'x' }), CONFIG, async () => [jwk], NOW)
+  assert.deepEqual(both, { ok: true, identity: { email: 'me@example.com', service: false } })
+})
+
+test('rule 4: a service token may only GET /ui/api/board; a person may do anything', () => {
+  const svc = { email: 'fakeclientid.access', service: true }
+  assert.equal(serviceTokenAllows(svc, 'GET', '/ui/api/board'), true)
+  for (const [method, path] of [
+    ['POST', '/ui/api/board'],
+    ['GET', '/ui/api/threads'],
+    ['GET', '/ui/api/transcript'],
+    ['GET', '/ui/api/channels'],
+    ['POST', '/ui/api/channels'],
+    ['POST', '/ui/api/routines'],
+    ['GET', '/ui/'],
+    ['GET', '/ui/api/board/'],
+  ]) {
+    assert.equal(serviceTokenAllows(svc, method!, path!), false, `${method} ${path}`)
+  }
+  const person = { email: 'me@example.com', service: false }
+  assert.equal(serviceTokenAllows(person, 'POST', '/ui/api/routines'), true)
 })
