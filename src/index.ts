@@ -175,7 +175,8 @@ async function slackEvents(request: Request, env: Env, ctx: ExecutionContext) {
 
   // The person moved to another channel: suggest prompts about the one they are looking at.
   if (event.type === 'app_context_changed') {
-    const person = eventPerson(event, body.authorizations)
+    // Only the person Slack names. No `event.user`: skip it, never guess who is viewing.
+    const person = eventPerson(event)
     if (person) {
       ctx.waitUntil(suggestForContext(env, person, viewedChannel(event)).catch((err) => console.warn('could not set suggested prompts:', (err as Error).message)))
     }

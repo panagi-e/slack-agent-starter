@@ -61,11 +61,11 @@ export function viewedChannel(event: { context?: { entities?: { type?: string; v
   return null
 }
 
-/** The person an event is about: `event.user`, else the one non-bot authorization. */
-export function eventPerson(event: { user?: string }, authorizations: unknown): string | null {
-  if (event.user) return event.user
-  const people = (Array.isArray(authorizations) ? authorizations : []).filter(
-    (a): a is { user_id: string } => a && a.is_bot === false && typeof a.user_id === 'string',
-  )
-  return people.length === 1 ? people[0]!.user_id : null
+/**
+ * The person an app_context_changed event is about: `event.user`, and nothing else.
+ * With no `event.user` we set no prompts. We never fall back to the installer's authorization:
+ * that would put prompts about one person's channel into someone else's Messages tab.
+ */
+export function eventPerson(event: { user?: string }): string | null {
+  return typeof event.user === 'string' && event.user ? event.user : null
 }

@@ -38,11 +38,21 @@ test('viewedChannel reads the first channel entity', () => {
   assert.equal(viewedChannel({}), null)
 })
 
-test('eventPerson takes event.user, else exactly one human authorization', () => {
-  assert.equal(eventPerson({ user: 'U1' }, []), 'U1')
-  assert.equal(eventPerson({}, [{ user_id: 'U2', is_bot: false }]), 'U2')
-  assert.equal(eventPerson({}, [{ user_id: 'B1', is_bot: true }]), null)
-  assert.equal(eventPerson({}, [{ user_id: 'U2', is_bot: false }, { user_id: 'U3', is_bot: false }]), null)
+test('eventPerson takes event.user only', () => {
+  assert.equal(eventPerson({ user: 'U1' }), 'U1')
+  assert.equal(eventPerson({}), null)
+  assert.equal(eventPerson({ user: '' }), null)
+})
+
+test('a context change with no event.user sets no prompts, even with one human authorization', () => {
+  // The installer's authorization must never stand in for the viewer.
+  const authorizations = [{ user_id: 'UINSTALLER', is_bot: false }]
+  assert.equal((eventPerson as (e: object, a?: unknown) => string | null)({}, authorizations), null)
+  const src = readFileSync(join(root, 'src/index.ts'), 'utf8')
+  const branch = src.slice(src.indexOf("event.type === 'app_context_changed'"))
+  const block = branch.slice(0, branch.indexOf('return new Response'))
+  assert.ok(block.includes('eventPerson(event)'))
+  assert.ok(!block.includes('authorizations'))
 })
 
 test('the manifest has no static prompts (they block dynamic ones) and gets the events', () => {
