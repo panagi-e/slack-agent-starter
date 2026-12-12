@@ -64,6 +64,16 @@ leave it for later.
 - Every run costs a turn. Before making one that runs more often than hourly, say so and confirm.
   `routine create ... --dry-run` shows the next runs and the runs per week without saving.
 
+## Coming back later
+
+- To come back to THIS thread once, later: `node ~/.agent/tools.mjs wake create --in 2h --note "Check
+  the deploy of owner/repo; reply with its status"`. `--at 15:00` (the person's time zone, or `--tz`)
+  or `--at "2026-12-12 09:00"` also work; `--dry-run` shows when it would fire.
+- The note is for your future self, who sees only this thread: say what to check and what to reply.
+- Tell the person when you will be back. `wake list` shows this thread's wakes; `wake cancel <id>`
+  stops one. At most 10 pending per thread, 30 days ahead, and 6 wakes per thread per day (UTC); for
+  something that repeats, use a routine.
+
 ## Code channels (Slack beta)
 
 A code channel is a Slack channel for one piece of work, with tabs you write (an HTML page, a diff,
