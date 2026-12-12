@@ -465,8 +465,18 @@ curl -s https://<UI_HOST>/ui/api/board?limit=30 \
   -H "CF-Access-Client-Secret: $CF_ACCESS_CLIENT_SECRET" | jq '.items[] | {state, title, slack_url}'
 ```
 
-The token sees what the UI sees (every channel, private ones included), so keep it on your own
-machine.
+**What the service token can reach.** Access on its own would let a service token in your UI
+application's policy call every `/ui/api` route, writes included: routines, channel settings and
+channel secrets. The Worker therefore limits it (rule 4 in `src/access.ts`): a JWT from a service
+token (it has no `email`, only a `common_name`) may only `GET /ui/api/board`. Every other page and
+API route, reads and writes alike, answers 403 to it.
+
+Why the Worker and not a separate Access application for `/ui/api/board`: a second application
+has its own AUD tag, and the Worker accepts only `ACCESS_AUD`, so its tokens would be refused. The
+limit in the Worker does the same job with one application.
+
+The board still shows every channel's threads, private ones included, so keep the token on your
+own machine.
 
 ## Transcript backups
 

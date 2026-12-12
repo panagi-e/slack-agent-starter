@@ -33,7 +33,7 @@ test('lastTurn reads the sandbox report', () => {
 })
 
 test('snippet drops mentions, flattens links and lines, and cuts long text', () => {
-  assert.equal(snippet('<@U0CQ29G9GCC>  fix the\n<https://x.io/a|login page>'), 'fix the login page')
+  assert.equal(snippet('<@UFAKEUSER1>  fix the\n<https://x.io/a|login page>'), 'fix the login page')
   const cut = snippet('a'.repeat(500), 10)
   assert.equal(cut.length, 10)
   assert.ok(cut.endsWith('…'))
@@ -57,7 +57,7 @@ test('the board sorts by urgency, then newest first, and links each thread', () 
 })
 
 test('slackThreadUrl drops the dot from the ts', () => {
-  assert.equal(slackThreadUrl('C0CPYUC4W6N', '1765000000.123456'), 'https://slack.com/archives/C0CPYUC4W6N/p1765000000123456')
+  assert.equal(slackThreadUrl('CFAKECHAN1', '1765000000.123456'), 'https://slack.com/archives/CFAKECHAN1/p1765000000123456')
 })
 
 test('boardLimit keeps 1 to 100 and defaults to 50', () => {

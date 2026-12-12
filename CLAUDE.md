@@ -91,7 +91,9 @@ paste a secret into the chat; secrets go in `.env.setup`.
   where Slack and GitHub stay. Every UI link uses `uiOrigin(env)`, never the request's origin, and on
   any other host `/ui` only redirects there. It is behind Cloudflare Access, and EVERY `/ui` request (pages, script and API) is checked by `accessIdentity`
   (`src/access.ts`: RS256 against the team's keys, `iss` from `ACCESS_TEAM_DOMAIN`, `aud` =
-  `ACCESS_AUD`, time window) before anything else; unset vars refuse everyone. Never add a password,
+  `ACCESS_AUD`, time window) before anything else; unset vars refuse everyone. An Access service token (a JWT
+  with no `email`, only a `common_name`) may only `GET /ui/api/board` (`serviceTokenAllows`, rule 4
+  in `src/access.ts`); keep it that way. Never add a password,
   cookie or dev-mode bypass. Writes are same-origin JSON POSTs (`checkWrite`). The pages put data on
   the page as text only (no `innerHTML`; `test/ui.test.ts` checks), and the CSP allows only the
   Worker's own scripts. Channel secrets stay write-only: never return a value from the API.

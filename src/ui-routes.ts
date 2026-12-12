@@ -3,7 +3,7 @@ import SHELL from '../ui/page.html'
 import STYLE from '../ui/style.css'
 import TRANSCRIPT_JS from '../ui/transcript.js'
 import { boardLimit, buildBoard } from './board.ts'
-import { accessIdentity } from './access.ts'
+import { accessIdentity, SERVICE_TOKEN_ROUTE, serviceTokenAllows } from './access.ts'
 import { deleteChannelSecret, listChannels, putChannelSecret, setChannelModel, setWatched } from './channel-store.ts'
 import { isChannelId } from './channels.ts'
 import { recentThreads, threadTranscripts } from './db.ts'
@@ -49,6 +49,12 @@ export async function uiRoute(request: Request, env: Env): Promise<Response> {
   if (!who.ok) {
     console.warn(`ui refused ${url.pathname}: ${who.error}`)
     return isApi ? json({ ok: false, error: who.error }, who.status) : new Response(`${who.error}\n`, { status: who.status, headers: uiHeaders('text/plain; charset=utf-8') })
+  }
+  // Rule 4 in src/access.ts: a service token reads the board and nothing else.
+  if (!serviceTokenAllows(who.identity, request.method, url.pathname)) {
+    const error = `An Access service token may only GET ${SERVICE_TOKEN_ROUTE}.`
+    console.warn(`ui refused ${request.method} ${url.pathname}: service token ${who.identity.email}`)
+    return isApi ? json({ ok: false, error }, 403) : new Response(`${error}\n`, { status: 403, headers: uiHeaders('text/plain; charset=utf-8') })
   }
   const email = who.identity.email
 

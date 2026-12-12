@@ -135,10 +135,10 @@ function noteChannelModel(data: ThreadData, channelModel: ChannelModel) {
   else data.channelModel = channelModel
 }
 
-/** The model the thread's next turn runs on (rules 5 and 9). */
 /** How much of the opening message the board keeps as the thread's title. */
 const TITLE_CHARS = 120
 
+/** The model the thread's next turn runs on (rules 5 and 9). */
 export function threadModel(data: ThreadData): ModelAlias {
   return resolveModel(data.model, data.channelModel)
 }
