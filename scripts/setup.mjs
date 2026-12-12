@@ -350,7 +350,7 @@ if (next.length) {
   for (const n of next) console.log(`NEXT: ${n}`)
 } else {
   console.log("NEXT: the Slack app's Event Subscriptions page must show the Request URL as Verified (click Retry if not).")
-  console.log('NEXT: invite the bot to a channel (/invite @percy-jr) and @mention it. Watch it with `npx wrangler tail`.')
+  console.log('NEXT: invite the bot to a channel (/invite @deangelo) and @mention it. Watch it with `npx wrangler tail`.')
 }
 
 // ---------------------------------------------------------------------------------------------
