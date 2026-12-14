@@ -33,11 +33,24 @@ export function parseRepo(value: string | undefined): { owner: string; name: str
 export const PR_PERMISSIONS = { contents: 'write', pull_requests: 'write', metadata: 'read' } as const
 
 /**
- * The turn's token: opening a PR, plus reading why CI failed on it. A CI-failed wake (src/pr-follow.ts
- * wakePrompt) runs `gh pr checks` (checks + commit statuses) and `gh run view --log-failed` (actions).
- * All three must also be granted on the App (README "GitHub App" step 3).
+ * Opening a PR, plus reading why CI failed on it. A CI-failed wake (src/pr-follow.ts wakePrompt) runs
+ * `gh pr checks` (checks + commit statuses) and `gh run view --log-failed` (actions).
  */
-export const TOKEN_PERMISSIONS = { ...PR_PERMISSIONS, checks: 'read', statuses: 'read', actions: 'read' } as const
+export const CI_PERMISSIONS = { ...PR_PERMISSIONS, checks: 'read', statuses: 'read', actions: 'read' } as const
+
+/**
+ * The turn's token: PRs and CI reading, plus issues, so specs and a work queue can live in GitHub
+ * issues and a PR can close the issue it implements. All must also be granted on the App (README
+ * "GitHub App" step 3).
+ */
+export const TOKEN_PERMISSIONS = { ...CI_PERMISSIONS, issues: 'write' } as const
+
+/** What the turn token asks for, most first; each later one drops what an older App may not have. */
+const TURN_PERMISSION_TIERS = [
+  { permissions: TOKEN_PERMISSIONS, missing: 'Issues (Read and write)' },
+  { permissions: CI_PERMISSIONS, missing: 'Checks, Commit statuses and Actions (Read-only)' },
+  { permissions: PR_PERMISSIONS, missing: '' },
+]
 
 /** The Worker's own token for the memory repo: that one repo, its files and nothing else. */
 export const MEMORY_PERMISSIONS = { contents: 'write', metadata: 'read' } as const
@@ -114,15 +127,20 @@ export async function mintTurnToken(env: Env, fetchImpl: typeof fetch = fetch): 
   const ids = withoutRepo(await listInstallationRepos(lister, fetchImpl), memory)
   if (!ids.length) return null
   const repositoryIds = ids.slice(0, MAX_SCOPED_REPOS)
-  try {
-    return await mintInstallationToken(env, fetchImpl, { repositoryIds })
-  } catch (err) {
-    // GitHub refuses (422) a token asking for a permission the install has not accepted: an App made
-    // before CI reading existed. Fall back to PR access, so the turn still works, and say what to do.
-    if (!(err instanceof GithubTokenError) || err.status !== 422) throw err
-    console.warn('github turn token: CI read permissions not granted, falling back to PR access. Add Checks, Commit statuses and Actions (Read-only) to the App (README "GitHub App" step 3).')
-    return mintInstallationToken(env, fetchImpl, { repositoryIds, permissions: PR_PERMISSIONS })
+  // GitHub refuses (422) a token asking for a permission the install has not accepted: an App made
+  // before that permission was added here. Ask for less, so the turn still works, and say what to do.
+  const missing: string[] = []
+  for (const [i, tier] of TURN_PERMISSION_TIERS.entries()) {
+    try {
+      const token = await mintInstallationToken(env, fetchImpl, { repositoryIds, permissions: tier.permissions })
+      if (missing.length) console.warn(`github turn token: falling back to fewer permissions. Add ${missing.join(', then ')} to the App (README "GitHub App" step 3).`)
+      return token
+    } catch (err) {
+      if (!(err instanceof GithubTokenError) || err.status !== 422 || i === TURN_PERMISSION_TIERS.length - 1) throw err
+      missing.unshift(tier.missing)
+    }
   }
+  throw new Error('unreachable')
 }
 
 export interface InstalledRepo {

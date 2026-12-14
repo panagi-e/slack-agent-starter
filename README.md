@@ -134,7 +134,9 @@ same App lets it clone your repos, push a branch and open a pull request.
    copy it; setup never prints it).
 3. Repository permissions: **Contents: Read and write**, **Pull requests: Read and write**,
    **Checks: Read-only**, **Commit statuses: Read-only**, **Actions: Read-only** (so the bot can see
-   why CI failed on its PR and read the failed job's log). Metadata (read) is added for you.
+   why CI failed on its PR and read the failed job's log), **Issues: Read and write** (so specs and
+   a work queue can live in issues, and a PR can close the issue it implements). Metadata (read) is
+   added for you.
    Under **Subscribe to events**, tick **Check run**, **Status**, **Pull request**,
    **Pull request review**, **Pull request review comment** and **Issue comment**.
 4. "Where can this GitHub App be installed?": **Only on this account**. Click **Create**.
@@ -147,16 +149,16 @@ same App lets it clone your repos, push a branch and open a pull request.
    `GITHUB_WEBHOOK_SECRET`, and run setup again: a value you give always replaces the stored one.
 
 Made the App before this step existed? Open it (Developer settings > GitHub Apps > Edit), do steps
-2 and 3 (including Checks, Commit statuses and Actions: Read-only), and accept the new permissions on
-the install page (GitHub emails you a link). Until you accept them, the bot still opens PRs but
-cannot see why CI failed.
+2 and 3 (including Checks, Commit statuses and Actions: Read-only, and Issues: Read and write), and
+accept the new permissions on the install page (GitHub emails you a link). Until you accept them,
+the bot still opens PRs but cannot see why CI failed or read and write issues.
 
 **Protect your main branch.** In each repo: Settings > Rules > Rulesets > New branch ruleset,
 target `main`, and tick **Require a pull request before merging**. The bot is told never to push to
 `main`, but a rule is what actually stops it.
 
 What the bot's GitHub token can do: it lasts 1 hour, reaches only the repos you picked in step 6
-**except the memory repo**, and can only read and write code and pull requests. The sandbox never
+**except the memory repo**, and can only read and write code, pull requests and issues. The sandbox never
 gets a token for the memory repo; see [Memory](#memory).
 
 ## How it works
