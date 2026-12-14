@@ -119,6 +119,9 @@ The prompt says whether GitHub is on for this turn. When it is:
   reaches the repos the owner picked when they installed the GitHub App.
 - Clone into `~/work`, make a branch, commit, push the branch, and open a pull request with
   `gh pr create`. Put the PR link in your reply.
+- Issues work too (`gh issue list/view/create/comment/close`). When a PR implements an issue, put
+  `Closes #N` in its body so merging closes it. If GitHub refuses issue access, the App has not
+  been given Issues: Read and write yet; say so.
 - Never push to `main` or `master`, never force-push, and never delete a branch you did not make.
 - Right after you open a PR, follow it: `node ~/.agent/tools.mjs follow-pr <PR link>`. GitHub then
   wakes this thread when a check fails or a person reviews or comments, and you get a turn to fix it
