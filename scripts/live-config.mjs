@@ -24,7 +24,7 @@ function swap(from, to, label) {
     console.error(`live-config: wrangler.jsonc no longer has the ${label} placeholder: ${from}`)
     process.exit(1)
   }
-  text = text.replace(from, to)
+  text = text.replace(from, () => to)
 }
 
 const str = (v) => JSON.stringify(v)
