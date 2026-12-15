@@ -559,6 +559,26 @@ npm run scan        # checks the repo and its history for secrets
 npm run deploy
 ```
 
+### Deploy on merge
+
+`.github/workflows/deploy.yml` ships `main` to Cloudflare after every merge: tests, then the D1
+migrations, then the deploy, then a check that the Worker answers. It is off until you set it up:
+
+1. In Cloudflare, make an API token from the **Edit Cloudflare Workers** template, and add
+   **Account → D1 → Edit** to it.
+2. In GitHub, **Settings → Environments → New environment**, name it `production`, and add two
+   secrets to it: `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. Tick **Required reviewers**
+   and add yourself if you want to click "approve" before each deploy (recommended when the bot can
+   merge its own pull requests).
+3. Under **Settings → Secrets and variables → Actions → Variables**, add `D1_DATABASE_ID`,
+   `MEMORY_REPO` and `WORKER_URL` (the values `npm run setup` wrote into your local config), plus
+   `UI_HOST`, `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` if you use the web UI. Then add
+   `DEPLOY_ENABLED` = `true`.
+
+The workflow fills these into a `wrangler.local.jsonc` (`scripts/live-config.mjs`), so the live
+settings never go in a committed file. Secrets stay where setup put them, on the Worker. To
+redeploy by hand, use **Run workflow** on the Actions tab.
+
 ## License
 
 MIT
