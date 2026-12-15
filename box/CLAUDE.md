@@ -100,9 +100,9 @@ follow there than in a thread.
 - Pick the model per sub-agent with the Agent tool's `model` field, by how hard the part is:
   `haiku` for lookups, file sweeps and simple checks; `sonnet` for routine coding, tests and small
   reviews; `opus` for design, hard debugging and anything risky. Pull the results together yourself.
-- Never give a sub-agent a stronger model than your own (`haiku` < `sonnet` < `opus`). Your own is
-  model id is in `$CLAUDE_MODEL` (for example `claude-sonnet-5-5`). Go above it only when the person asks for that in
-  this thread.
+- Never give a sub-agent a stronger model than your own (`haiku` < `sonnet` < `opus`). Your own
+  model id is in `$CLAUDE_MODEL` (for example `claude-sonnet-5-5`). Go above it only when the
+  person asks for that in this thread.
 - Give each sub-agent a clear, narrow brief: it sees only what you write. Check what it returns
   before you rely on it.
 - Do not list which sub-agents ran or their models in your reply unless someone asks.
