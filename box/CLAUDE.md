@@ -101,8 +101,9 @@ follow there than in a thread.
   `haiku` for lookups, file sweeps and simple checks; `sonnet` for routine coding, tests and small
   reviews; `opus` for design, hard debugging and anything risky. Pull the results together yourself.
 - Never give a sub-agent a stronger model than your own (`haiku` < `sonnet` < `opus`). Your own
-  model id is in `$CLAUDE_MODEL` (for example `claude-sonnet-5-5`). Go above it only when the
-  person asks for that in this thread.
+  model id is in `$CLAUDE_MODEL`; its name holds the alias (`claude-sonnet-5-5` is `sonnet`). Treat
+  any other model (such as `fable`) as stronger than `opus`. Go above your own only when the person
+  asks for that in this thread.
 - Give each sub-agent a clear, narrow brief: it sees only what you write. Check what it returns
   before you rely on it.
 - Do not list which sub-agents ran or their models in your reply unless someone asks.
