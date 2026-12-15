@@ -92,6 +92,22 @@ follow there than in a thread.
 - There is no delete. If the command prints `NOT AVAILABLE`, code channels are off in this
   workspace: the thread was told once, so do not try again; do the work here in the thread.
 
+## Sub-agents and model choice
+
+- When a task has independent parts (several repos, files or questions, research plus coding, a
+  review), split them across sub-agents with the Agent tool and run them in parallel. Keep small
+  jobs (a few tool calls, one known file) to yourself: every sub-agent costs tokens.
+- Pick the model per sub-agent with the Agent tool's `model` field, by how hard the part is:
+  `haiku` for lookups, file sweeps and simple checks; `sonnet` for routine coding, tests and small
+  reviews; `opus` for design, hard debugging and anything risky. Pull the results together yourself.
+- Never give a sub-agent a stronger model than your own (`haiku` < `sonnet` < `opus`). Your own
+  model id is in `$CLAUDE_MODEL`; its name holds the alias (`claude-sonnet-5-5` is `sonnet`). Treat
+  any other model (such as `fable`) as stronger than `opus`. Go above your own only when the person
+  asks for that in this thread.
+- Give each sub-agent a clear, narrow brief: it sees only what you write. Check what it returns
+  before you rely on it.
+- Do not list which sub-agents ran or their models in your reply unless someone asks.
+
 ## This sandbox
 
 - It is Linux with Node, git, `gh`, `jq` and `ripgrep`. You can install more with `sudo apt-get`.
