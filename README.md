@@ -292,6 +292,21 @@ gets a token for the memory repo; see [Memory](#memory).
 | `box/inbox.mjs`, `box/inbox-hook.mjs` | Runs inside the sandbox: follow-ups sent mid-turn, and the hook that hands them to Claude |
 | `box/CLAUDE.md` | The instructions Claude reads in the sandbox. Edit this to change the bot's behavior. |
 | `template/Dockerfile` | The sandbox image. Run `npm run template:build` after you change it. |
+| `scripts/sync-skills.mjs` | Copies your skills (listed in `skills.local.json`) into the image, so the bot has them in `~/.claude/skills`. See [Give the bot your skills](#give-the-bot-your-skills) |
+
+## Give the bot your skills
+
+The bot can have the same skills as your own Claude Code (`~/.claude/skills`). List them in
+`skills.local.json` at the repo root (copy `skills.example.json`). Each entry is a skill folder with
+a `SKILL.md`: `{ "repo": "owner/name", "path": "folder" }` is cloned with your own git login, so
+private repos work, and `{ "dir": "~/.claude/skills/x" }` is a folder on your machine. Then rebuild
+the image: `npm run template:build` (or `npm run setup`). It copies them into `template/skills/`
+and the image puts them in `~/.claude/skills`. Both the list and the copies are git-ignored, so a
+private skill never lands in this repo. Claude picks a skill by its description, so you add no line
+to `box/CLAUDE.md`. To check: ask the bot in a new thread which skills it has.
+
+The image also has Playwright and a headless Chromium, which browser skills (screenshots, mock-ups)
+need. Delete that block in `template/Dockerfile` if your bot never uses a browser.
 
 ## Pick the model
 

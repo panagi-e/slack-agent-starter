@@ -26,3 +26,15 @@ RUN (id -u user >/dev/null 2>&1 || useradd -m -s /bin/bash user) \
  && chown -R user:user /home/user
 
 WORKDIR /home/user
+
+# A headless Chromium for browser work (screenshots, before/after mock-ups, checking a page).
+# Playwright sits in ~/.cache/visualise, where the visualise skill looks for it; the browser in
+# Playwright's default cache for `user`. Delete this block if your bot never needs a browser.
+RUN npm install --prefix /home/user/.cache/visualise playwright \
+ && /home/user/.cache/visualise/node_modules/.bin/playwright install-deps chromium \
+ && rm -rf /var/lib/apt/lists/* \
+ && chown -R user:user /home/user/.cache \
+ && su user -c '/home/user/.cache/visualise/node_modules/.bin/playwright install chromium'
+
+# Your skills, copied in by `npm run skills:sync` (run by template:build) from skills.local.json.
+COPY --chown=user:user skills /home/user/.claude/skills
