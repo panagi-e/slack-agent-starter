@@ -1,5 +1,6 @@
 import { signCallbackToken } from './callback-token.ts'
 import { channelSecretsForTurn } from './channel-store.ts'
+import { contextFromInfo } from './channels.ts'
 import { claudeAuth, maxTurnMs, type Env } from './env.ts'
 import { manifestFor } from './files.ts'
 import { githubMissing, mintTurnToken } from './github.ts'
@@ -9,7 +10,7 @@ import { listRoutines } from './routine-store.ts'
 import { pendingWakes } from './wake-store.ts'
 import { modelId } from './models.ts'
 import { launchTurn } from './sandbox.ts'
-import { deleteMessage, postInThread, postMessage, react, threadHistory } from './slack.ts'
+import { channelInfo, deleteMessage, postInThread, postMessage, react, threadHistory } from './slack.ts'
 import { followUrl, statusBlocks, statusLine } from './status.ts'
 import { threadStub } from './thread-state.ts'
 import { uiOrigin } from './ui.ts'
@@ -80,6 +81,8 @@ export async function runTurnJob(env: Env, job: TurnJob, attempt: number, maxAtt
         historyLeftOut: history.leftOut,
         githubEnabled: Boolean(githubToken),
         open: await openWork(env, channel, threadTs),
+        // The channel's name, topic and purpose; its repo comes from them (rule 5 in src/channels.ts).
+        channel: channel.startsWith('D') ? undefined : contextFromInfo(await channelInfo(env, channel)),
       }) +
       githubNote +
       (secrets.note ? `\n${secrets.note}` : '')

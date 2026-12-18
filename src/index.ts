@@ -1,6 +1,6 @@
 import { verifyCallbackToken } from './callback-token.ts'
 import { channelSettings } from './channel-store.ts'
-import { startsWatchedThread } from './channels.ts'
+import { contextFromInfo, startsWatchedThread, watchedByName, watchPrefixes } from './channels.ts'
 import { recordTranscript } from './db.ts'
 import type { Env } from './env.ts'
 import { canvasLinkText, checkCanvas, checkUpload, downloadHeaders, filesFromEvent, fileSharedIn, hostedOutsideSlack, looksLikeSignInPage, MAX_FILE_BYTES, verifyFileGrant } from './files.ts'
@@ -209,8 +209,15 @@ async function slackEvents(request: Request, env: Env, ctx: ExecutionContext) {
     console.warn(`could not read the settings of ${event.channel}:`, (err as Error).message)
     return null
   })
-  // In a watched channel a root message starts a thread as a mention would.
-  const mention = mentioned || startsWatchedThread({ threadTs: event.thread_ts, isDm }, settings ?? { watched: false })
+  // In a watched channel a root message starts a thread as a mention would. A channel is also
+  // watched by its name (rule 4 in src/channels.ts); Slack is asked only for a root message that
+  // nothing else would start.
+  let watched = settings?.watched ?? false
+  if (!mentioned && !watched && !event.thread_ts && !isDm) {
+    const prefixes = watchPrefixes(env.WATCH_CHANNEL_PREFIXES)
+    if (prefixes.length) watched = watchedByName(contextFromInfo(await channelInfo(env, event.channel)).name, prefixes)
+  }
+  const mention = mentioned || startsWatchedThread({ threadTs: event.thread_ts, isDm }, { watched })
   const channelModel = settings ? settings.model : undefined
   // A top-level channel message with no mention is not for us; skip it before touching any state.
   if (!mention && !event.thread_ts) return new Response('ok')

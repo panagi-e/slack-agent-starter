@@ -1,3 +1,4 @@
+import { channelLines, type ChannelContext } from './channels.ts'
 import type { SlackMessage } from './thread.ts'
 
 /**
@@ -32,6 +33,8 @@ export function buildPrompt(opts: {
   githubEnabled: boolean
   /** What is already open for this thread, so Claude need not spend a tool call finding out. */
   open?: OpenWork
+  /** The channel's name, topic and purpose (src/channels.ts rule 5). Absent in a DM. */
+  channel?: ChannelContext
 }): string {
   const parts: string[] = []
   if (opts.history.length) {
@@ -45,6 +48,8 @@ export function buildPrompt(opts: {
       ? 'GitHub access is on for this turn: GH_TOKEN is set and git can push over https.'
       : 'GitHub access is off for this turn.',
   )
+  const about = opts.channel ? channelLines(opts.channel) : []
+  if (about.length) parts.push('', ...about)
   const open = openLines(opts.open)
   if (open.length) parts.push('', ...open)
   return parts.join('\n')

@@ -158,6 +158,9 @@ Then the human opens `https://<UI_HOST>/ui/` in a browser, signs in, and sees th
   "Open the web UI" button.
 - On the web UI's **Channels** page, they can mark a test channel as watched; a new message there
   without an @mention then gets an answer.
+  To watch every channel whose name starts with, say, `pro-`, set `WATCH_CHANNEL_PREFIXES` to
+  `pro-` in the vars of `wrangler.jsonc` and deploy. Putting `owner/repo` in a channel's topic
+  makes it that channel's repo.
 - If nothing happens, see "When something goes wrong" in the README.
 
 ## 9. Finish

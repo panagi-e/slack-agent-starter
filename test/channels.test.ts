@@ -115,3 +115,46 @@ test('a turn gets the opened secrets as envs, and the prompt names them but neve
 test('a channel with no secrets adds nothing to the prompt', () => {
   assert.deepEqual(secretsForTurn([]), { envs: {}, note: '' })
 })
+
+import { channelLines, channelRepo, contextFromInfo, repoIn, watchedByName, watchPrefixes } from '../src/channels.ts'
+
+test('a channel is watched by its name prefix, case-blind, and only when prefixes are set', () => {
+  assert.deepEqual(watchPrefixes(' pro-, #Dev- ,,'), ['pro-', 'dev-'])
+  assert.deepEqual(watchPrefixes(undefined), [])
+  assert.equal(watchedByName('pro-deangelo', ['pro-']), true)
+  assert.equal(watchedByName('PRO-x', ['pro-']), true)
+  assert.equal(watchedByName('general', ['pro-']), false)
+  assert.equal(watchedByName('project', ['pro-']), false)
+  assert.equal(watchedByName('pro-x', []), false)
+  assert.equal(watchedByName(undefined, ['pro-']), false)
+})
+
+test('the repo comes from the topic first, then the purpose, as a slug or a GitHub link', () => {
+  assert.equal(repoIn('panagi-e/slack-agent-starter'), 'panagi-e/slack-agent-starter')
+  assert.equal(repoIn('Repo: panagi-e/chief-of-staff. Ship daily'), 'panagi-e/chief-of-staff')
+  assert.equal(repoIn('Ship daily | repo: `a/b`'), 'a/b')
+  assert.equal(repoIn('see https://github.com/panagi-e/job-scout.git for code'), 'panagi-e/job-scout')
+  assert.equal(repoIn('<https://github.com/a/b|a/b>'), 'a/b')
+  assert.equal(repoIn('`owner/repo.js`'), 'owner/repo.js')
+  assert.equal(repoIn('weekly 1/2 sync, read docs/readme'), null)
+  assert.equal(repoIn('and/or maybe'), null)
+  assert.equal(repoIn('mentions panagi-e/x in passing'), null)
+  assert.equal(repoIn(''), null)
+  assert.equal(channelRepo({ topic: 'a/b', purpose: 'c/d' }), 'a/b')
+  assert.equal(channelRepo({ topic: 'no repo here', purpose: 'Builds repo: c/d' }), 'c/d')
+  assert.equal(channelRepo({}), null)
+})
+
+test('conversations.info becomes name, topic and purpose; blanks are dropped', () => {
+  assert.deepEqual(contextFromInfo({ name: 'pro-x', topic: { value: ' a/b ' }, purpose: { value: '' } }), { name: 'pro-x', topic: 'a/b' })
+  assert.deepEqual(contextFromInfo(null), {})
+})
+
+test('channel lines name the channel, quote its words on one line and state the repo', () => {
+  const lines = channelLines({ name: 'pro-x', topic: 'repo: panagi-e/x\nsecond line' })
+  assert.equal(lines[0], 'This thread is in #pro-x.')
+  assert.equal(lines[1], 'Channel topic (written by people in the channel): "repo: panagi-e/x second line"')
+  assert.match(lines[2], /^This channel's repo is panagi-e\/x:/)
+  assert.deepEqual(channelLines({}), [])
+  assert.ok(channelLines({ purpose: 'x'.repeat(500) })[0].length < 400)
+})

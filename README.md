@@ -216,6 +216,12 @@ gets a token for the memory repo; see [Memory](#memory).
 - **Watched channels answer without a mention.** A channel you mark as watched on the web UI's
   Channels page gets an answer to every new root message, no @mention needed. Elsewhere a thread
   starts with an @mention. Either way, replies in a thread the bot answers reach it without one.
+  `WATCH_CHANNEL_PREFIXES` (say `pro-`) also watches every channel whose name starts with one of
+  them, with nothing to set per channel.
+- **The channel topic names the repo.** Each turn reads the channel's name, topic and description
+  (`conversations.info`). A topic (else description) that is just `owner/repo`, or holds
+  `repo: owner/repo` or a GitHub link, names the channel's repo, so a request need not name it. Anyone in the channel can
+  change it, with no deploy (rule 5 in `src/channels.ts`).
 - **Channel secrets reach that channel only.** On the same page you can give a channel secrets
   (say, an API key its work needs). They are stored encrypted (AES-GCM) in D1 with the Worker secret
   `CHANNEL_SECRETS_KEY`, and only that channel's sandboxes get them, as environment variables for
@@ -507,6 +513,7 @@ In `wrangler.jsonc` under `vars`. Run `npm run deploy` after you change one.
 | `ACCESS_TEAM_DOMAIN` | (set by setup) | The web UI's Cloudflare Access team, `<team>.cloudflareaccess.com`. Empty: the UI refuses everyone. |
 | `ACCESS_AUD` | (set by setup) | The web UI's Access application AUD tag. Empty: the UI refuses everyone. |
 | `WORKER_URL` | (set by setup) | The Worker's workers.dev address. A routine made on the web UI reports back here, never to `UI_HOST`. Empty: the UI cannot make routines. |
+| `WATCH_CHANNEL_PREFIXES` | `""` | Comma-separated channel-name prefixes (e.g. `pro-`) whose channels are watched: every new root message gets an answer, no @mention. Empty: only channels marked on the Channels page. |
 
 ## When something goes wrong
 
