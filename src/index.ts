@@ -215,7 +215,7 @@ async function slackEvents(request: Request, env: Env, ctx: ExecutionContext) {
   let watched = settings?.watched ?? false
   if (!mentioned && !watched && !event.thread_ts && !isDm) {
     const prefixes = watchPrefixes(env.WATCH_CHANNEL_PREFIXES)
-    if (prefixes.length) watched = watchedByName(contextFromInfo(await channelInfo(env, event.channel)).name, prefixes)
+    if (prefixes.length) watched = watchedByName(await channelName(env, event.channel), prefixes)
   }
   const mention = mentioned || startsWatchedThread({ threadTs: event.thread_ts, isDm }, { watched })
   const channelModel = settings ? settings.model : undefined
@@ -266,6 +266,24 @@ async function slackEvents(request: Request, env: Env, ctx: ExecutionContext) {
     ctx.waitUntil(react(env, event.channel, event.ts, MIDTURN_EMOJI))
   }
   return new Response('ok')
+}
+
+/**
+ * A channel's name, kept for 10 minutes per Worker instance, so watching by name (rule 4 in
+ * src/channels.ts) costs a busy channel one conversations.info call, not one per message. A failed
+ * lookup is not kept: the next message asks again.
+ */
+const CHANNEL_NAME_TTL_MS = 10 * 60_000
+const channelNames = new Map<string, { name: string | undefined; at: number }>()
+async function channelName(env: Env, channel: string): Promise<string | undefined> {
+  const hit = channelNames.get(channel)
+  if (hit && Date.now() - hit.at < CHANNEL_NAME_TTL_MS) return hit.name
+  const info = await channelInfo(env, channel)
+  if (!info) return undefined
+  const name = contextFromInfo(info).name
+  if (channelNames.size > 1000) channelNames.clear()
+  channelNames.set(channel, { name, at: Date.now() })
+  return name
 }
 
 async function sandboxCallback(request: Request, env: Env) {

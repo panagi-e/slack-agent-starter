@@ -120,3 +120,15 @@ test('the thread is ✅ only when nothing is left open, like a followed PR', asy
   // Already not done: left as they are.
   for (const e of ['question', 'x', 'octagonal_sign']) assert.equal(threadStatusEmoji(e, true), e)
 })
+
+test("the prompt names the channel and its repo from the topic, and says nothing in a DM", () => {
+  const prompt = buildPrompt({
+    messages: [{ ts: '2', user: 'U1', text: 'fix the login' }],
+    history: [],
+    githubEnabled: true,
+    channel: { name: 'proj-x', topic: 'panagi-e/x' },
+  })
+  assert.match(prompt, /This thread is in #proj-x\./)
+  assert.match(prompt, /This channel's repo is panagi-e\/x/)
+  assert.doesNotMatch(buildPrompt({ messages: [], history: [], githubEnabled: true }), /channel's repo|This thread is in/)
+})

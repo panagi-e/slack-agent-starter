@@ -3,16 +3,22 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
+  channelLines,
+  channelRepo,
   checkSecretName,
   checkSecretValue,
+  contextFromInfo,
   isChannelId,
   MAX_SECRET_BYTES,
   openSecret,
+  repoIn,
   sealSecret,
   secretsForTurn,
   secretsKey,
   settingsFromRow,
   startsWatchedThread,
+  watchedByName,
+  watchPrefixes,
 } from '../src/channels.ts'
 
 const KEY = 'a'.repeat(64)
@@ -116,7 +122,6 @@ test('a channel with no secrets adds nothing to the prompt', () => {
   assert.deepEqual(secretsForTurn([]), { envs: {}, note: '' })
 })
 
-import { channelLines, channelRepo, contextFromInfo, repoIn, watchedByName, watchPrefixes } from '../src/channels.ts'
 
 test('a channel is watched by its name prefix, case-blind, and only when prefixes are set', () => {
   assert.deepEqual(watchPrefixes(' pro-, #Dev- ,,'), ['pro-', 'dev-'])
