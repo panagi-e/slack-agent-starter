@@ -83,7 +83,7 @@ export function openLines(open?: OpenWork): string[] {
  * "  | ", so a message cannot fake a line that looks like someone else's (for example the owner's yes).
  */
 function line(m: SlackMessage) {
-  return `<@${m.user}>: ${m.text.replace(/\r?\n/g, '\n  | ')}`
+  return `<@${m.user}>: ${m.text.replace(/\r\n|[\r\n\u2028\u2029\u0085]/g, '\n  | ')}`
 }
 
 /** Who may approve a merge. Only an id Slack could have made is named; anything else counts as unset. */

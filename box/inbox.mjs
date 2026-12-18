@@ -63,7 +63,7 @@ export function frameMessages(messages) {
   return [
     messages.length > 1 ? 'New messages in the Slack thread, sent while you were working:' : 'A new message in the Slack thread, sent while you were working:',
     // Only the first line names the author (as in src/prompt.ts line()), so a message cannot fake another's.
-    ...messages.map((m) => `<@${m.user}>: ${String(m.text).replace(/\r?\n/g, '\n  | ')}`),
+    ...messages.map((m) => `<@${m.user}>: ${String(m.text).replace(/\r\n|[\r\n\u2028\u2029\u0085]/g, '\n  | ')}`),
     '',
     'Say in one short line that you saw it, take it into account, and cover it in your final reply. There is no second reply.',
   ].join('\n')
