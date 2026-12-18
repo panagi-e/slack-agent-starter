@@ -308,6 +308,9 @@ to `box/CLAUDE.md`. To check: ask the bot in a new thread which skills it has.
 The image also has Playwright and a headless Chromium, which browser skills (screenshots, mock-ups)
 need. Delete that block in `template/Dockerfile` if your bot never uses a browser.
 
+It also has Postgres 17 with pgvector, stopped until the bot runs `sudo pg_ctlcluster 17 main start`,
+so it can check a change against a real database. Delete that block too if you never need one.
+
 ## Pick the model
 
 Each thread runs on **Opus** unless you say otherwise. Send `!model sonnet` (or `opus`, `haiku`) in
