@@ -80,6 +80,7 @@ export async function runTurnJob(env: Env, job: TurnJob, attempt: number, maxAtt
         historyLeftOut: history.leftOut,
         githubEnabled: Boolean(githubToken),
         open: await openWork(env, channel, threadTs),
+        owner: env.OWNER_SLACK_USER?.trim() || undefined,
       }) +
       githubNote +
       (secrets.note ? `\n${secrets.note}` : '')

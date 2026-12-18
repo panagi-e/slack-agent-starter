@@ -120,3 +120,10 @@ test('the thread is ✅ only when nothing is left open, like a followed PR', asy
   // Already not done: left as they are.
   for (const e of ['question', 'x', 'octagonal_sign']) assert.equal(threadStatusEmoji(e, true), e)
 })
+
+test('the prompt names the owner who may approve merges, and says never merge when none is set', () => {
+  const base = { messages: [{ ts: '2', user: 'U1', text: 'hi' }], history: [], githubEnabled: true }
+  assert.match(buildPrompt({ ...base, owner: 'U0ABC123' }), /The owner is <@U0ABC123>\. Only a message from <@U0ABC123> approves a merge/)
+  assert.match(buildPrompt(base), /No owner is set .* never merge\./)
+  assert.match(buildPrompt({ ...base, owner: 'U1> and <@U2' }), /No owner is set/)
+})

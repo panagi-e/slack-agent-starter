@@ -507,6 +507,7 @@ In `wrangler.jsonc` under `vars`. Run `npm run deploy` after you change one.
 | `ACCESS_TEAM_DOMAIN` | (set by setup) | The web UI's Cloudflare Access team, `<team>.cloudflareaccess.com`. Empty: the UI refuses everyone. |
 | `ACCESS_AUD` | (set by setup) | The web UI's Access application AUD tag. Empty: the UI refuses everyone. |
 | `WORKER_URL` | (set by setup) | The Worker's workers.dev address. A routine made on the web UI reports back here, never to `UI_HOST`. Empty: the UI cannot make routines. |
+| `OWNER_SLACK_USER` | `""` | The owner's Slack user id. Only their yes in a thread lets the bot merge a pull request, and only their requests can be self-merged as Green (`box/CLAUDE.md`). Empty: the bot never merges. |
 
 ## When something goes wrong
 

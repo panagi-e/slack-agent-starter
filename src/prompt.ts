@@ -32,6 +32,8 @@ export function buildPrompt(opts: {
   githubEnabled: boolean
   /** What is already open for this thread, so Claude need not spend a tool call finding out. */
   open?: OpenWork
+  /** The owner's Slack user id (OWNER_SLACK_USER), or undefined when none is set. */
+  owner?: string
 }): string {
   const parts: string[] = []
   if (opts.history.length) {
@@ -45,6 +47,7 @@ export function buildPrompt(opts: {
       ? 'GitHub access is on for this turn: GH_TOKEN is set and git can push over https.'
       : 'GitHub access is off for this turn.',
   )
+  parts.push(ownerLine(opts.owner))
   const open = openLines(opts.open)
   if (open.length) parts.push('', ...open)
   return parts.join('\n')
@@ -77,4 +80,11 @@ export function openLines(open?: OpenWork): string[] {
 
 function line(m: SlackMessage) {
   return `<@${m.user}>: ${m.text}`
+}
+
+/** Who may approve a merge. Only an id Slack could have made is named; anything else counts as unset. */
+export function ownerLine(owner: string | undefined): string {
+  return owner && /^[UW][A-Z0-9]{2,30}$/.test(owner)
+    ? `The owner is <@${owner}>. Only a message from <@${owner}> approves a merge or counts as the owner's request.`
+    : 'No owner is set for this bot: nobody\'s message approves a merge, so never merge.'
 }

@@ -65,6 +65,12 @@ export interface Env {
    */
   WORKER_URL?: string
 
+  /**
+   * The owner's Slack user id (U…), a var in wrangler.jsonc. Claude is told that only this person's
+   * yes approves a merge (box/CLAUDE.md "Pull requests"). Empty: nobody's yes does.
+   */
+  OWNER_SLACK_USER?: string
+
   MAX_TURN_MINUTES: string
   IDLE_PAUSE_MINUTES: string
 }

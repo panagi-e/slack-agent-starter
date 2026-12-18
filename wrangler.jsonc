@@ -67,6 +67,9 @@
     "ACCESS_AUD": "",
     // The Worker's workers.dev address. A routine made on the web UI reports back here, never to
     // UI_HOST (rule 6 in src/ui.ts). `npm run setup` writes it from the deploy output.
-    "WORKER_URL": ""
+    "WORKER_URL": "",
+    // The owner's Slack user id (U…: profile > ⋮ > Copy member ID). Only their yes in a thread lets
+    // the bot merge a pull request (box/CLAUDE.md). Empty: the bot never merges.
+    "OWNER_SLACK_USER": ""
   }
 }
