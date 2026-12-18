@@ -78,8 +78,12 @@ export function openLines(open?: OpenWork): string[] {
   return lines
 }
 
+/**
+ * One message as prompt text. Only the first line names the author: every further line starts with
+ * "  | ", so a message cannot fake a line that looks like someone else's (for example the owner's yes).
+ */
 function line(m: SlackMessage) {
-  return `<@${m.user}>: ${m.text}`
+  return `<@${m.user}>: ${m.text.replace(/\r?\n/g, '\n  | ')}`
 }
 
 /** Who may approve a merge. Only an id Slack could have made is named; anything else counts as unset. */
