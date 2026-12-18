@@ -137,9 +137,12 @@ same App lets it clone your repos, push a branch and open a pull request.
    why CI failed on its PR and read the failed job's log), **Issues: Read and write** (so specs and
    a work queue can live in issues, and a PR can close the issue it implements). Metadata (read) is
    added for you. Optional: **Workflows: Read and write** lets the bot push a branch that changes
-   `.github/workflows/*` (GitHub refuses that push without it). Workflows can read a repo's Actions
-   secrets, so only grant it if you're happy for the bot to change CI in every repo it's installed
-   on, and protect `main` (below). Without it, the bot posts workflow files for you to add.
+   `.github/workflows/*` (GitHub refuses that push without it). A workflow the bot pushes to any
+   branch can run straight away (`on: push`) with that repo's Actions secrets and its `GITHUB_TOKEN`,
+   in every repo the App is installed on, so protecting `main` does not stop this. Only grant it if
+   you're happy with that: keep secrets in environments with required reviewers and a
+   deployment-branch rule, not as plain repository secrets. Without it, the bot posts workflow files
+   for you to add.
    Under **Subscribe to events**, tick **Check run**, **Status**, **Pull request**,
    **Pull request review**, **Pull request review comment** and **Issue comment**.
 4. "Where can this GitHub App be installed?": **Only on this account**. Click **Create**.
