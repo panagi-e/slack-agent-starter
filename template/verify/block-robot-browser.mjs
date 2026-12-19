@@ -19,12 +19,17 @@ const PREFIX = String.raw`(?:(?:env|command|time|exec|nohup|if|then|else|do|whil
 const DIRECT = new RegExp(START + PREFIX + String.raw`(?:npx\s+(?:-\S+\s+)*)?["']?(?:\S*\/)?(?:playwright-cli|playwright(?:@\S+)?["']?\s+cli)(?=\s|$|["'])`, 'm')
 const BROWSE = new RegExp(START + String.raw`(?:\S*\/)?browse((?:[ \t]+(?:"[^"]*"|'[^']*'|[^\s;&|)` + '`' + String.raw`]+))*)`, 'gm')
 
+// NODE_OPTIONS and friends would run code inside browse itself, before it can drop them.
+const LOADER_ENV = new RegExp(START.replace(String.raw`(?:\w+=\S*\s+)*`, String.raw`(?:env\s+(?:-\S+\s+)*)?(?:\w+=\S*\s+)*`) +
+  String.raw`(?:NODE_OPTIONS|NODE_PATH|LD_PRELOAD|LD_LIBRARY_PATH)=(?:"[^"]*"|'[^']*'|\S)*\s+(?:\w+=\S*\s+)*(?:\S*\/)?browse(?=\s|$)`, 'm')
+
 /** Null to allow the command, otherwise the reason to block it. */
 export function check(command) {
   if (typeof command !== 'string') return null
   if (DIRECT.test(command)) {
     return 'Use `browse <command>` to drive the browser, not `playwright cli` directly: browse keeps to what a real user can do.'
   }
+  if (LOADER_ENV.test(command)) return 'browse runs with a clean environment: drop NODE_OPTIONS / LD_PRELOAD and the like.'
   for (const m of command.matchAll(BROWSE)) {
     const words = (m[1].match(/"[^"]*"|'[^']*'|\S+/g) ?? []).map((a) => a.replace(/^(["'])(.*)\1$/, '$2'))
     const redirect = words.findIndex((a) => /^(\d*|&)[<>]/.test(a)) // `2>&1`, `> out.txt` are the shell's

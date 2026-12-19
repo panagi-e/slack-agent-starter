@@ -22,7 +22,7 @@ or unit test is not enough for something on screen.
 
 `browse` is the Playwright CLI limited to what a person can do: no running JavaScript on the page
 (`eval`, `run-code`, `javascript:` URLs), no mocking the network, no editing cookies or storage,
-and no Playwright settings from the environment. A hook stops `playwright cli` being called
+and no Playwright or Node settings passed in through the environment. A hook stops `playwright cli` being called
 directly. These are guardrails, not a cage: do not look for a way round them. If the check truly
 needs more, stop and say so.
 

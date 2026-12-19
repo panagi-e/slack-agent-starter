@@ -63,10 +63,12 @@ export function refusal(args) {
   const flag = args.find((a) => BLOCKED_FLAGS.test(a))
   if (flag) return `browse: ${flag.split('=')[0]} is blocked; the browser setup is fixed.`
   if (URL_COMMANDS.has(cmd)) {
-    const url = args.slice(args.indexOf(cmd) + 1).find((a) => !a.startsWith('-'))
-    const scheme = url?.match(SCHEME)?.[1].toLowerCase()
-    const web = !scheme || scheme === 'http' || scheme === 'https' || (HOST_PORT.test(url) && !CODE_SCHEMES.has(scheme))
-    if (!web) return `browse: only http and https pages; "${scheme}:" URLs are blocked.`
+    // Every word after the command, as a flag's value can push the URL along.
+    for (const word of args.slice(args.indexOf(cmd) + 1).filter((a) => !a.startsWith('-'))) {
+      const scheme = word.trim().match(SCHEME)?.[1].toLowerCase()
+      const web = !scheme || scheme === 'http' || scheme === 'https' || (HOST_PORT.test(word.trim()) && !CODE_SCHEMES.has(scheme))
+      if (!web) return `browse: only http and https pages; "${scheme}:" URLs are blocked.`
+    }
   }
   return null
 }

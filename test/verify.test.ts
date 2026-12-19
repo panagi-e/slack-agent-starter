@@ -33,6 +33,9 @@ test('browse allows what a user does and refuses what a robot does', () => {
   for (const url of ['http://localhost:3000', 'https://example.com', 'localhost:3000', 'localhost:3000/a', 'example.com']) {
     assert.equal(refusal(['goto', url]), null, url)
   }
+  assert.match(refusal(['open', '--idle-timeout', '0', 'javascript:1']), /only http and https/)
+  assert.match(refusal(['tab-new', '--isolated-context', 'n', ' data:text/html,x']), /only http and https/)
+  assert.equal(refusal(['open', '--idle-timeout', '0', 'http://localhost:3000']), null)
   assert.equal(refusal([]), null)
   assert.equal(refusal(['--help']), null)
 })
@@ -54,12 +57,13 @@ test('the hook blocks playwright cli and robot-like browse, and lets the rest th
     'browse eval "document.body.innerHTML=1"', 'browse eval 1 2>&1 | head', 'x=$(browse eval 1)', 'FOO=1 browse route "*"',
     'sudo playwright cli eval 1', 'env playwright cli eval 1', 'command playwright cli eval 1', 'time playwright cli snapshot',
     'npx --yes playwright cli eval 1', 'npx playwright@1.66.1 cli eval 1', '"playwright" cli eval 1', 'if true; then playwright cli eval 1; fi',
-    '{ playwright cli eval 1; }', 'env FOO=1 playwright-cli eval 1', 'cd a\nbrowse eval 1', '/usr/local/bin/browse eval 1', 'browse click e1 && browse route "**/api"',
+    '{ playwright cli eval 1; }', 'env FOO=1 playwright-cli eval 1', 'NODE_OPTIONS="--require x.js" browse open http://x',
+    'LD_PRELOAD=/tmp/x.so browse snapshot', 'env NODE_OPTIONS=--require=x browse click e1', 'A=1 NODE_PATH=/x /usr/local/bin/browse snapshot', 'cd a\nbrowse eval 1', '/usr/local/bin/browse eval 1', 'browse click e1 && browse route "**/api"',
     "browse open --config=/tmp/c.json http://x"]) {
     assert.ok(check(bad), bad)
   }
   for (const ok of ['browse click e3', 'browse fill e5 "hello there"', 'npm test', 'git commit -m "browse eval docs"',
-    'node shot.mjs', 'npx playwright test', 'browse --help 2>&1', 'browse click e3 > out.txt', 'browse',
+    'node shot.mjs', 'npx playwright test', 'browse --help 2>&1', 'browse click e3 > out.txt', 'browse', 'FOO=1 browse click e1',
     'cat <<EOF\nNever run browse eval here.\nEOF', 'echo "use playwright cli to"', 'git commit -m "playwright cli docs"', 'echo browser', 'ls ~/.cache/ms-playwright']) {
     assert.equal(check(ok), null, ok)
   }
