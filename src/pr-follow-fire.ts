@@ -1,8 +1,9 @@
 import { channelSettings } from './channel-store.ts'
 import type { Env } from './env.ts'
-import { pullsForCommit } from './github.ts'
+import { getPull, pullsForCommit } from './github.ts'
 import { closedNote, planWake, readGithubEvent, stopNote, verifyGithubSignature, wakeNote, wakePrompt } from './pr-follow.ts'
-import { activeNumbers, addEvent, claimBatch, dueWakes, endFollow, pendingLines, releaseBatch, threadHasActiveFollow, type FollowRow } from './pr-follow-store.ts'
+import { activeNumbers, addEvent, claimBatch, dueWakes, endFollow, followsToCheck, pendingLines, releaseBatch, threadHasActiveFollow, type FollowRow } from './pr-follow-store.ts'
+import type { PrRef } from './pr-follow.ts'
 import { DONE_EMOJI, OPEN_EMOJI } from './reactions.ts'
 import { postMessage, react, slackApi } from './slack.ts'
 import type { AcceptResult } from './thread.ts'
@@ -20,6 +21,50 @@ async function closeThreadIfDone(env: Env, row: FollowRow) {
   if (running) return
   await slackApi(env, 'reactions.remove', { channel: row.channel, timestamp: row.thread_ts, name: OPEN_EMOJI })
   await react(env, row.channel, row.thread_ts, DONE_EMOJI)
+}
+
+/**
+ * A followed PR was merged or closed: ends the follow, posts the note in its thread, and turns the
+ * thread's 🟡 into ✅ when nothing else is open. Shared by the webhook and the reconcile sweep; the
+ * conditional UPDATE in endFollow means only one of them ever posts the note.
+ */
+async function endClosedFollow(env: Env, ref: PrRef, line: string) {
+  const row = await endFollow(env, ref)
+  if (!row) return false
+  await postMessage(env, { channel: row.channel, thread_ts: row.thread_ts, text: closedNote(row, line) }).catch((err) =>
+    console.error(`pr ${row.repo}#${row.number}: could not post the closed note:`, err),
+  )
+  console.log(`pr ${row.repo}#${row.number}: ${line}, no longer followed`)
+  await closeThreadIfDone(env, row).catch((err) => console.warn(`pr ${row.repo}#${row.number}: could not update the thread status:`, err.message))
+  return true
+}
+
+/** How often (minutes) the Cron Trigger also asks GitHub about followed PRs, and how many per run. */
+export const RECONCILE_EVERY_MIN = 15
+export const RECONCILE_BATCH = 25
+
+/**
+ * The webhook can miss a merge or close (the App not subscribed to "Pull request" events, a
+ * delivery that failed, a Worker that was down). Then the follow stays active for good and the
+ * thread keeps its 🟡. So every RECONCILE_EVERY_MIN minutes this asks GitHub about the followed PRs
+ * checked longest ago and ends the ones that are merged or closed. A PR GitHub cannot show (null:
+ * App not installed, or deleted) is left alone and only marked checked: never guess "closed".
+ */
+export async function reconcileFollows(env: Env, now = Date.now(), pull: typeof getPull = getPull) {
+  let ended = 0
+  for (const row of await followsToCheck(env, RECONCILE_BATCH, now)) {
+    const name = `pr ${row.repo}#${row.number}`
+    try {
+      const pr = await pull(env, row.repo, row.number)
+      if (pr?.state !== 'closed') continue
+      const line = pr.merged === true || pr.merged_at ? 'merged (seen on GitHub)' : 'closed (seen on GitHub)'
+      if (await endClosedFollow(env, row, line)) ended++
+    } catch (err) {
+      console.warn(`${name}: reconcile failed:`, (err as Error).message)
+    }
+  }
+  if (ended) console.log(`reconcile: ended ${ended} follow(s) the webhook missed`)
+  return ended
 }
 
 /**
@@ -47,14 +92,7 @@ export async function githubWebhook(request: Request, env: Env): Promise<Respons
   if (event.kind === 'ignored') return new Response(`ignored: ${event.reason}`)
 
   if (event.kind === 'closed') {
-    const row = await endFollow(env, { repo: event.repo, number: event.pr })
-    if (row) {
-      await postMessage(env, { channel: row.channel, thread_ts: row.thread_ts, text: closedNote(row, event.line) }).catch((err) =>
-        console.error(`pr ${row.repo}#${row.number}: could not post the closed note:`, err),
-      )
-      console.log(`pr ${row.repo}#${row.number}: ${event.line}, no longer followed`)
-      await closeThreadIfDone(env, row).catch((err) => console.warn(`pr ${row.repo}#${row.number}: could not update the thread status:`, err.message))
-    }
+    await endClosedFollow(env, { repo: event.repo, number: event.pr }, event.line)
     return new Response('ok')
   }
 

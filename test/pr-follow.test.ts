@@ -24,7 +24,7 @@ import {
   wakeNote,
   wakePrompt,
 } from '../src/pr-follow.ts'
-import { githubWebhook, sweepPrFollows } from '../src/pr-follow-fire.ts'
+import { githubWebhook, reconcileFollows, sweepPrFollows } from '../src/pr-follow-fire.ts'
 import { addEvent, claimBatch, dueWakes, endFollow, followPr, getFollow, pendingLines, unfollowPr } from '../src/pr-follow-store.ts'
 import { accept, abortStart, emptyThread, type ThreadData } from '../src/thread.ts'
 
@@ -489,4 +489,40 @@ test('follow-pr command line, and the door it calls with the tools token', async
 
   const refuse = async () => Response.json({ ok: false, error: 'That PR was opened by someone' }, { status: 403 })
   await assert.rejects(run({ command: 'follow-pr', pr: 'acme/widgets#12' }, { env, fetchImpl: refuse }), /refused: That PR was opened by someone/)
+})
+
+test('reconcile ends follows whose PR GitHub shows merged or closed, once, and leaves open or unknown ones', async () => {
+  const { env: db } = fakeD1()
+  const prs: Record<number, Record<string, unknown> | null> = { 12: { state: 'closed', merged: true }, 13: { state: 'open' }, 14: null, 15: { state: 'closed', merged: false } }
+  for (const n of [12, 13, 14, 15]) await followPr(db, { ...follow('CHANNELA', `${n}.0`), number: n, url: `https://github.com/acme/widgets/pull/${n}` }, NOW)
+  const world = fakeWorld(db)
+  const asked: number[] = []
+  const pull = (async (_env: unknown, _repo: string, n: number) => (asked.push(n), prs[n])) as never
+
+  const ended = await withFetch(world.fetchImpl as typeof fetch, () => reconcileFollows(world.env, NOW + 1, pull))
+  assert.equal(ended, 2)
+  assert.deepEqual(asked.sort(), [12, 13, 14, 15])
+  assert.equal((await getFollow(db, { ...PR, number: 12 }))!.status, 'ended')
+  assert.equal((await getFollow(db, { ...PR, number: 15 }))!.status, 'ended')
+  assert.equal((await getFollow(db, { ...PR, number: 13 }))!.status, 'active', 'still open')
+  assert.equal((await getFollow(db, { ...PR, number: 14 }))!.status, 'active', 'GitHub could not show it: never guess closed')
+  const notes = world.slack.filter((c) => c.method === 'chat.postMessage').map((c) => `${c.body.thread_ts} ${c.body.text}`)
+  assert.equal(notes.length, 2)
+  assert.ok(notes.some((t) => t.startsWith('12.0') && /merged \(seen on GitHub\)/.test(t)))
+  assert.ok(notes.some((t) => t.startsWith('15.0') && /closed \(seen on GitHub\)/.test(t)))
+
+  // A late webhook for the same merge posts nothing more.
+  const merged = { action: 'closed', repository: REPO, sender: { login: 'alice', type: 'User' }, pull_request: { number: 12, merged: true, merged_by: { login: 'bob' } } }
+  await withFetch(world.fetchImpl as typeof fetch, () => githubWebhook(delivery('pull_request', merged), world.env))
+  assert.equal(world.slack.filter((c) => c.method === 'chat.postMessage').length, 2)
+
+  // The next run asks only about what is still followed, and GitHub failing for one does not stop the rest.
+  asked.length = 0
+  const flaky = (async (_e: unknown, _r: string, n: number) => {
+    asked.push(n)
+    if (n === 13) throw new Error('github pull: 502')
+    return prs[n]
+  }) as never
+  assert.equal(await withFetch(world.fetchImpl as typeof fetch, () => reconcileFollows(world.env, NOW + 2, flaky)), 0)
+  assert.deepEqual(asked.sort(), [13, 14])
 })
