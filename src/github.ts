@@ -45,8 +45,20 @@ export const CI_PERMISSIONS = { ...PR_PERMISSIONS, checks: 'read', statuses: 're
  */
 export const TOKEN_PERMISSIONS = { ...CI_PERMISSIONS, issues: 'write' } as const
 
-/** What the turn token asks for, most first; each later one drops what an older App may not have. */
-const TURN_PERMISSION_TIERS = [
+/**
+ * The turn's token when the App also grants Workflows: the bot can then push a branch that changes
+ * `.github/workflows/*` (GitHub refuses that push without it). Optional: an App without it gets
+ * TOKEN_PERMISSIONS and no warning. Workflows can read the repo's Actions secrets, so grant it only
+ * on an App whose repos you're happy for the bot to change CI in (README "GitHub App" step 3).
+ */
+export const WORKFLOW_PERMISSIONS = { ...TOKEN_PERMISSIONS, workflows: 'write' } as const
+
+/**
+ * What the turn token asks for, most first; each later one drops what an older App may not have.
+ * An `optional` permission missing from the App is not warned about.
+ */
+const TURN_PERMISSION_TIERS: Array<{ permissions: Record<string, string>; missing: string; optional?: boolean }> = [
+  { permissions: WORKFLOW_PERMISSIONS, missing: 'Workflows (Read and write)', optional: true },
   { permissions: TOKEN_PERMISSIONS, missing: 'Issues (Read and write)' },
   { permissions: CI_PERMISSIONS, missing: 'Checks, Commit statuses and Actions (Read-only)' },
   { permissions: PR_PERMISSIONS, missing: '' },
@@ -137,7 +149,7 @@ export async function mintTurnToken(env: Env, fetchImpl: typeof fetch = fetch): 
       return token
     } catch (err) {
       if (!(err instanceof GithubTokenError) || err.status !== 422 || i === TURN_PERMISSION_TIERS.length - 1) throw err
-      missing.unshift(tier.missing)
+      if (!tier.optional) missing.unshift(tier.missing)
     }
   }
   throw new Error('unreachable')
@@ -263,14 +275,26 @@ export async function pullsForCommit(env: Env, repo: string, sha: string, fetchI
 }
 
 /**
- * Can this token see the repo? The turn token is scoped to the App's repos minus the memory repo,
- * so this is how a channel topic's repo is checked (rule 5 in src/channels.ts). Any failure is "no".
+ * Is the repo one this token was minted for? Asked of GET /installation/repositories, never of
+ * GET /repos/{repo}: an App token can read every PUBLIC repo, so a 200 there proves nothing. The turn
+ * token is scoped to the App's repos minus the memory repo, so this is how a channel topic's repo is
+ * checked (rule 5 in src/channels.ts). Names compare case-blind. Any failure or timeout is "no".
  */
-export async function repoReachable(token: string, repo: string, fetchImpl: typeof fetch = fetch): Promise<boolean> {
+export async function repoReachable(token: string, repo: string, fetchImpl: typeof fetch = fetch, timeoutMs = 5000): Promise<boolean> {
   if (!parseRepo(repo)) return false
+  const want = repo.toLowerCase()
   try {
-    const res = await fetchImpl(`https://api.github.com/repos/${repo}`, { headers: githubHeaders(token) })
-    return res.ok
+    for (let page = 1; page <= Math.ceil(MAX_SCOPED_REPOS / 100) + 1; page++) {
+      const res = await fetchImpl(`https://api.github.com/installation/repositories?per_page=100&page=${page}`, {
+        headers: githubHeaders(token),
+        signal: AbortSignal.timeout(timeoutMs),
+      })
+      if (!res.ok) return false
+      const batch = ((await res.json()) as { repositories?: InstalledRepo[] }).repositories ?? []
+      if (batch.some((r) => String(r.full_name).toLowerCase() === want)) return true
+      if (batch.length < 100) return false
+    }
+    return false
   } catch {
     return false
   }

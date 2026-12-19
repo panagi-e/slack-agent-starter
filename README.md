@@ -18,6 +18,8 @@ What it does:
   whole thread (👀 while working, then ✅, ❓, ❌ or 🛑), so the channel view shows where each stands.
   The top message gets ✅ only when nothing is left open: while the thread follows a PR that is not
   merged or closed, it wears 🟡, and turns ✅ when that PR is merged or closed.
+  If a top message ever wears two statuses, **Repair status reactions** on the web UI's Recent
+  threads page puts exactly one, right status back on every thread.
 - **Files both ways.** Files you drop in the thread reach Claude; Claude can post files and canvases back.
 - **Workspace search**, public channels only.
 - **Pick the model** per thread (`!model opus|sonnet|haiku`) or per channel.
@@ -136,7 +138,13 @@ same App lets it clone your repos, push a branch and open a pull request.
    **Checks: Read-only**, **Commit statuses: Read-only**, **Actions: Read-only** (so the bot can see
    why CI failed on its PR and read the failed job's log), **Issues: Read and write** (so specs and
    a work queue can live in issues, and a PR can close the issue it implements). Metadata (read) is
-   added for you.
+   added for you. Optional: **Workflows: Read and write** lets the bot push a branch that changes
+   `.github/workflows/*` (GitHub refuses that push without it). A workflow the bot pushes to any
+   branch can run straight away (`on: push`) with that repo's Actions secrets and its `GITHUB_TOKEN`,
+   in every repo the App is installed on, so protecting `main` does not stop this. Only grant it if
+   you're happy with that: keep secrets in environments with required reviewers and a
+   deployment-branch rule, not as plain repository secrets. Without it, the bot posts workflow files
+   for you to add.
    Under **Subscribe to events**, tick **Check run**, **Status**, **Pull request**,
    **Pull request review**, **Pull request review comment** and **Issue comment**.
 4. "Where can this GitHub App be installed?": **Only on this account**. Click **Create**.
@@ -149,7 +157,8 @@ same App lets it clone your repos, push a branch and open a pull request.
    `GITHUB_WEBHOOK_SECRET`, and run setup again: a value you give always replaces the stored one.
 
 Made the App before this step existed? Open it (Developer settings > GitHub Apps > Edit), do steps
-2 and 3 (including Checks, Commit statuses and Actions: Read-only, and Issues: Read and write), and
+2 and 3 (including Checks, Commit statuses and Actions: Read-only, Issues: Read and write, and
+Workflows: Read and write if you want it), and
 accept the new permissions on the install page (GitHub emails you a link). Until you accept them,
 the bot still opens PRs but cannot see why CI failed or read and write issues.
 
@@ -298,6 +307,58 @@ gets a token for the memory repo; see [Memory](#memory).
 | `box/inbox.mjs`, `box/inbox-hook.mjs` | Runs inside the sandbox: follow-ups sent mid-turn, and the hook that hands them to Claude |
 | `box/CLAUDE.md` | The instructions Claude reads in the sandbox. Edit this to change the bot's behavior. |
 | `template/Dockerfile` | The sandbox image. Run `npm run template:build` after you change it. |
+| `scripts/sync-skills.mjs` | Copies your skills (listed in `skills.local.json`) into the image, so the bot has them in `~/.claude/skills`. See [Give the bot your skills](#give-the-bot-your-skills) |
+
+## Give the bot your skills
+
+The bot can have the same skills as your own Claude Code (`~/.claude/skills`). List them in
+`skills.local.json` at the repo root (copy `skills.example.json`). Each entry is a skill folder with
+a `SKILL.md`: `{ "repo": "owner/name", "path": "folder" }` is cloned with your own git login, so
+private repos work, and `{ "dir": "~/.claude/skills/x" }` is a folder on your machine. Then rebuild
+the image: `npm run template:build` (or `npm run setup`). It copies them into `template/skills/`
+and the image puts them in `~/.claude/skills`. Both the list and the copies are git-ignored, so a
+private skill never lands in this repo. Claude picks a skill by its description, so you add no line
+to `box/CLAUDE.md`. To check: ask the bot in a new thread which skills it has.
+
+Know what that means before you list a private skill. It is not in git, but it **is uploaded to
+your sandbox provider** (E2B or Impello) as part of the image. It **steers every thread** in every
+channel the bot is in. And **anyone who can message the bot can ask it to print the skill**. So put
+no secrets, tokens or anything you would not show those people in a skill. For a skill that sits
+at a repo's root, add `"name": "my-skill"`; otherwise the name comes from the folder. Symlinks are
+refused and `.env*` files are left out.
+
+The image also has Playwright (pinned) and a headless Chromium, which browser skills (screenshots,
+recordings, mock-ups) need. They add about 570 MB to the image. Delete that block in
+`template/Dockerfile` if your bot never uses a browser.
+
+It also has Postgres 17 with pgvector (about 245 MB), so the bot can check a change against a real
+database. It does not start on its own: the bot runs `sudo pg_ctlcluster 17 main start`. It listens
+on localhost only; `psql` needs no password, and apps use `postgresql://user:user@localhost:5432/user`.
+Delete that block too if you never need one.
+
+## Verify and record
+
+The image also teaches the bot to check a web change the way a user would. After a change to a page,
+the `verify-and-record` skill has it run the app, click through the flow in the headless browser, and
+post a video and a screenshot into the thread (never to GitHub). Three parts, all in
+`template/verify/`:
+
+- `browse` (in `/usr/local/bin`): Playwright's own CLI, cut down to what a person can do: open
+  `localhost` pages, click, type, press keys, scroll, take snapshots, screenshots and video. It
+  refuses running JavaScript on the page, mocking the network, editing cookies or storage, other
+  hosts and URL schemes, Playwright or Node settings passed in through the environment, and saving
+  files outside `~/work/verify`. Only the URLs on its command line are checked: a link clicked or a
+  redirect on a localhost page can still leave localhost.
+- A Claude Code hook in `~/.claude/settings.json` that checks every Bash command and blocks calling
+  `playwright cli` directly, or a `browse` command it would refuse. Hooks run even though the runner
+  starts Claude with `--dangerously-skip-permissions` (checked by hand: the hook blocked commands
+  in a session running with permission checks turned off). The runner adds its memory settings to the
+  same file and keeps the hook.
+- The skill itself (`~/.claude/skills/verify-and-record`).
+
+These are guardrails against a checker taking shortcuts, not a security boundary: `bash -c` or a
+script that uses Playwright directly is not stopped. Delete the block in `template/Dockerfile` if you
+do not want it.
 
 ## Pick the model
 

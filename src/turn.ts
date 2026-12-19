@@ -25,6 +25,7 @@ export interface TurnJob {
 
 // The status reactions live in src/reactions.ts, which tests can load (this file cannot).
 import { FAILED_EMOJI, MIDTURN_EMOJI, QUEUED_EMOJI, setThreadStatus, WORKING_EMOJI } from './reactions.ts'
+import { lastTurn } from './board.ts'
 export * from './reactions.ts'
 
 /** How long the reply token outlives the turn limit, for a slow last upload. */
@@ -128,7 +129,9 @@ export async function runTurnJob(env: Env, job: TurnJob, attempt: number, maxAtt
     await react(env, channel, lastTs, FAILED_EMOJI, WORKING_EMOJI)
     await setThreadStatus(env, channel, threadTs, lastTs, FAILED_EMOJI)
     // Free the thread, and start the next turn if messages arrived meanwhile.
-    const done = await threadStub(env, channel, threadTs).finish(turn.turnId)
+    // Recorded as failed, so the board and the status repair (src/status-repair.ts) keep its ❌.
+    const last = lastTurn({ ok: false, error: `I could not start: ${(err as Error).message}` }, Date.now())
+    const done = await threadStub(env, channel, threadTs).finish(turn.turnId, { answered: false, last })
     if (done.accepted && done.statusTs) await deleteMessage(env, channel, done.statusTs)
   }
 }

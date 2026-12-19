@@ -200,3 +200,11 @@ test('rule 5: a HEAD on workers.dev /ui is redirected like a GET (SETUP step 7 c
   const routes = readFileSync(join(root, 'src', 'ui-routes.ts'), 'utf8')
   assert.match(routes, /request\.method === 'GET' \|\| request\.method === 'HEAD'\) && !isApi\) return Response\.redirect/)
 })
+
+test('the UI scripts parse: a syntax error would leave every page stuck on Loading…', async () => {
+  const { spawnSync } = await import('node:child_process')
+  for (const file of ['app.js', 'transcript.js']) {
+    const r = spawnSync(process.execPath, ['--check', join(root, 'ui', file)], { encoding: 'utf8' })
+    assert.equal(r.status, 0, `${file}: ${r.stderr}`)
+  }
+})
