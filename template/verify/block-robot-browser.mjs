@@ -31,7 +31,11 @@ const BROWSE = new RegExp(START + ASSIGN + String.raw`(?:${W}*\/)?browse((?:${SP
 
 // NODE_OPTIONS and friends would run code inside browse itself, before it can drop them.
 const LOADER_ENV = new RegExp(START + String.raw`(?:env${SP}+(?:-${W}+${SP}+)*)?` + ASSIGN +
-  String.raw`(?:NODE_OPTIONS|NODE_PATH|LD_PRELOAD|LD_LIBRARY_PATH)=(?:"[^"\n]*"|'[^'\n]*'|[^\s"';&|])*${SP}+${ASSIGN}(?:${W}*\/)?browse(?=\s|$)`, 'm')
+  String.raw`(?:NODE_OPTIONS|NODE_PATH|LD_PRELOAD|LD_LIBRARY_PATH)=(?:"[^"\n]*"|'[^'\n]*'|\$\([^\s()${BT}]*\)|[^\s"';&|()${BT}])*${SP}+${ASSIGN}(?:${W}*\/)?browse(?=\s|$)`, 'm')
+
+// The backtick form (NODE_OPTIONS=`cat /tmp/o` browse) on its own: the value runs only to the next
+// backtick, so this stays linear too.
+const LOADER_TICK = new RegExp(String.raw`(?:NODE_OPTIONS|NODE_PATH|LD_PRELOAD|LD_LIBRARY_PATH)=${BT}[^${BT}\n]*${BT}${SP}+${ASSIGN}(?:${W}*\/)?browse(?=\s|$)`)
 
 /** Null to allow the command, otherwise the reason to block it. */
 export function check(command) {
@@ -39,7 +43,7 @@ export function check(command) {
   if (DIRECT.test(command)) {
     return 'Use `browse <command>` to drive the browser, not `playwright cli` directly: browse keeps to what a real user can do.'
   }
-  if (LOADER_ENV.test(command)) return 'browse runs with a clean environment: drop NODE_OPTIONS / LD_PRELOAD and the like.'
+  if (LOADER_ENV.test(command) || LOADER_TICK.test(command)) return 'browse runs with a clean environment: drop NODE_OPTIONS / LD_PRELOAD and the like.'
   for (const m of command.matchAll(BROWSE)) {
     const words = (m[1].match(/"[^"]*"|'[^']*'|\S+/g) ?? []).map((a) => a.replace(/^(["'])(.*)\1$/, '$2'))
     const redirect = words.findIndex((a) => /^(\d*|&)[<>]/.test(a)) // `2>&1`, `> out.txt` are the shell's
