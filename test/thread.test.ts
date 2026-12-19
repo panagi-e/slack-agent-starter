@@ -6,6 +6,9 @@ import {
   accept,
   afterPause,
   applyModelCommand,
+  CAPACITY_MAX_WAIT_MS,
+  CAPACITY_RETRY_MS,
+  deferForCapacity,
   emptyThread,
   finish,
   LOST_TURN_MARGIN_MS,
@@ -497,4 +500,67 @@ test('a follow-up joins the running turn only while the channel default still ma
   assert.deepEqual(accept(data, msg('101.0'), { mention: false, channelModel: 'sonnet', now: 2, newTurnId }), { action: 'midturn' })
   // The default changed on the Channels page mid-turn: the next message waits for a turn of its own.
   assert.deepEqual(accept(data, msg('102.0'), { mention: false, channelModel: 'haiku', now: 3, newTurnId }), { action: 'queued' })
+})
+
+// Rule 11: a full sandbox provider holds the turn and retries; it never fails it at once.
+test('a turn refused for capacity goes back in line, and the alarm retries it a minute later', () => {
+  const data = fresh()
+  const newTurnId = ids()
+  const r = accept(data, msg('100.0'), { mention: true, now: 0, newTurnId })
+  if (r.action !== 'start') throw new Error('expected a start')
+  setStatus(data, r.turn.turnId, 'status-1')
+  const held = deferForCapacity(data, r.turn, { now: 10 })
+  assert.deepEqual(held, { action: 'deferred', firstWait: true, retryAt: 10 + CAPACITY_RETRY_MS, statusTs: 'status-1' })
+  assert.equal(data.running, null)
+  assert.deepEqual(data.pending.map((m) => m.ts), ['100.0'])
+  // Too early: wait for the retry time.
+  assert.deepEqual(onAlarm(data, { maxTurnMs: 1000, idlePauseMs: 100, now: 20, newTurnId }), { action: 'wait', until: 10 + CAPACITY_RETRY_MS })
+  const again = onAlarm(data, { maxTurnMs: 1000, idlePauseMs: 100, now: 10 + CAPACITY_RETRY_MS, newTurnId })
+  assert.equal(again.action, 'start')
+  if (again.action !== 'start') return
+  // The first turn still reads the earlier thread messages on its retry.
+  assert.equal(again.next.firstTurn, true)
+  assert.equal(again.next.startedAt, 10 + CAPACITY_RETRY_MS)
+  // A second refusal keeps the wait going without a second note.
+  const second = deferForCapacity(data, again.next, { now: 10 + CAPACITY_RETRY_MS })
+  assert.equal(second.action, 'deferred')
+  if (second.action === 'deferred') assert.equal(second.firstWait, false)
+})
+
+test('a message sent while the thread waits for a sandbox joins the line in order', () => {
+  const data = fresh()
+  const newTurnId = ids()
+  const r = accept(data, msg('100.0'), { mention: true, now: 0, newTurnId })
+  if (r.action !== 'start') throw new Error('expected a start')
+  deferForCapacity(data, r.turn, { now: 1 })
+  assert.deepEqual(accept(data, msg('101.0'), { mention: false, now: 2, newTurnId }), { action: 'queued' })
+  // After the retry time, a new message starts the turn with everything that waited, in order.
+  const late = accept(data, msg('102.0'), { mention: false, now: 2 + CAPACITY_RETRY_MS, newTurnId })
+  assert.equal(late.action, 'start')
+  if (late.action === 'start') assert.deepEqual(late.turn.messages.map((m) => m.ts), ['100.0', '101.0', '102.0'])
+})
+
+test('the wait for a sandbox gives up after the limit, and a finished turn clears it', () => {
+  const data = fresh()
+  const newTurnId = ids()
+  const r = accept(data, msg('100.0'), { mention: true, now: 0, newTurnId })
+  if (r.action !== 'start') throw new Error('expected a start')
+  deferForCapacity(data, r.turn, { now: 0 })
+  const retry = onAlarm(data, { maxTurnMs: 1000, idlePauseMs: 100, now: CAPACITY_MAX_WAIT_MS, newTurnId })
+  if (retry.action !== 'start') throw new Error('expected a retry')
+  assert.deepEqual(deferForCapacity(data, retry.next, { now: CAPACITY_MAX_WAIT_MS }), { action: 'give-up', waitedMs: CAPACITY_MAX_WAIT_MS })
+  // Giving up leaves the turn running; the caller fails it like any start failure.
+  assert.equal(data.running?.turnId, retry.next.turnId)
+  assert.equal(data.capacityWait, undefined)
+  finish(data, retry.next.turnId, { now: CAPACITY_MAX_WAIT_MS + 1, newTurnId })
+  assert.equal(data.running, null)
+})
+
+test('a stale turn id is not deferred', () => {
+  const data = fresh()
+  const newTurnId = ids()
+  const r = accept(data, msg('100.0'), { mention: true, now: 0, newTurnId })
+  if (r.action !== 'start') throw new Error('expected a start')
+  finish(data, r.turn.turnId, { now: 1, newTurnId })
+  assert.deepEqual(deferForCapacity(data, r.turn, { now: 2 }), { action: 'not-running' })
 })

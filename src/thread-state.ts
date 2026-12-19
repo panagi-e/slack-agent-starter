@@ -9,6 +9,7 @@ import {
   authorView,
   boardView,
   afterPause,
+  deferForCapacity,
   applyModelCommand,
   emptyThread,
   finish,
@@ -21,6 +22,7 @@ import {
   searchView,
   setStatus,
   type AcceptResult,
+  type CapacityResult,
   type ChannelModel,
   type FinishResult,
   type ModelCommandResult,
@@ -115,6 +117,17 @@ export class ThreadState extends DurableObject<Env> {
     await this.save(data)
     if (result.next) await this.start(result.next)
     await this.armAlarm((await this.ctx.storage.get<ThreadData>('thread'))!)
+    return result
+  }
+
+  /** Rule 11: the provider is full. Puts the turn back in line; the alarm retries it. */
+  async deferForCapacity(turn: Turn): Promise<CapacityResult> {
+    const data = await this.ctx.storage.get<ThreadData>('thread')
+    if (!data) return { action: 'not-running' }
+    const result = deferForCapacity(data, turn, { now: Date.now() })
+    if (result.action === 'not-running') return result
+    await this.save(data)
+    if (result.action === 'deferred') await this.armAlarm(data)
     return result
   }
 
@@ -259,7 +272,9 @@ export class ThreadState extends DurableObject<Env> {
   }
 
   private async armAlarm(data: ThreadData) {
-    if (data.pending.length && !data.running) return this.ctx.storage.setAlarm(Date.now() + REQUEUE_DELAY_MS)
+    if (data.pending.length && !data.running) {
+      return this.ctx.storage.setAlarm(Math.max(Date.now() + REQUEUE_DELAY_MS, data.capacityWait?.retryAt ?? 0))
+    }
     if (data.parked && !data.running) return
     const at = data.running
       ? data.running.startedAt + maxTurnMs(this.env) + LOST_TURN_MARGIN_MS
