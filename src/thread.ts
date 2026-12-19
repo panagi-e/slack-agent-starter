@@ -35,6 +35,13 @@
  *    could not be read leaves the remembered default alone.
  * 10. A THREAD IS TOLD SOMETHING ONCE. A note keyed in `notes` (say, "code channels are off here",
  *    src/code-channels.ts rule 6) is posted the first time only, however many turns ask for it.
+ * 11. A FULL SANDBOX PROVIDER HOLDS THE TURN, IT DOES NOT FAIL IT. When the provider refuses a
+ *    sandbox because the account's concurrent limit is reached, the turn's messages go back in
+ *    line and the thread retries every CAPACITY_RETRY_MS (give or take CAPACITY_JITTER_MS, so
+ *    threads refused together do not retry in step), up to CAPACITY_MAX_WAIT_MS. While it waits,
+ *    a new message only joins the line; the alarm alone starts the retry, so a failed queue send
+ *    can never drop the messages that waited. Each retry is a fresh turn, so the wait never eats
+ *    into the turn's time limit. A wait with nothing left in line is stale and is cleared.
  */
 
 import { snippet, type LastTurn, type ThreadBoardView } from './board.ts'
@@ -65,6 +72,8 @@ export interface Turn {
   startedAt: number
   /** The model this turn runs on, fixed when the turn starts (rule 5). */
   model: ModelAlias
+  /** A retry after the provider was full (rule 11): its job checks for a sandbox before anything else. */
+  capacityRetry?: boolean
 }
 
 export interface ThreadData {
@@ -96,6 +105,8 @@ export interface ThreadData {
   title?: string
   /** How the newest finished turn ended, for the board (src/board.ts). */
   last?: LastTurn
+  /** Set while the thread waits for a free sandbox (rule 11): since when, and the next try. */
+  capacityWait?: { since: number; retryAt: number }
 }
 
 export interface RunningTurn {
@@ -114,6 +125,13 @@ export interface RunningTurn {
   /** Who sent the turn's newest message: a routine made in this turn is theirs (src/routines.ts). */
   author?: string
 }
+
+/** How often a thread waiting for a free sandbox tries again (rule 11). */
+export const CAPACITY_RETRY_MS = 60_000
+/** How long it waits in all before it gives up and says so (rule 11). */
+export const CAPACITY_MAX_WAIT_MS = 60 * 60_000
+/** Each retry lands up to this much before or after CAPACITY_RETRY_MS (rule 11). */
+export const CAPACITY_JITTER_MS = 15_000
 
 /** How many message ids to remember for dedupe. Slack retries within minutes, not days. */
 const SEEN_LIMIT = 200
@@ -169,6 +187,7 @@ export function accept(data: ThreadData, msg: SlackMessage, opts: Clock & { ment
   if (data.seen.includes(msg.ts)) return { action: 'skip', reason: 'duplicate' }
 
   remember(data, msg.ts)
+  clearStaleWait(data)
   noteChannelModel(data, opts.channelModel)
   data.lastActivityAt = opts.now
   const firstTurn = !data.known || data.historyUnread === true
@@ -180,7 +199,8 @@ export function accept(data: ThreadData, msg: SlackMessage, opts: Clock & { ment
     if (msg.actionToken) data.running.actionToken = msg.actionToken
     return { action: 'midturn' }
   }
-  if (data.running || data.pausing) {
+  // Rule 11: while the thread waits for a sandbox, only the alarm starts a turn.
+  if (data.running || data.pausing || data.capacityWait) {
     data.pending.push(msg)
     return { action: 'queued' }
   }
@@ -244,6 +264,7 @@ export function abortStart(data: ThreadData, turn: Turn) {
   if (data.running?.turnId !== turn.turnId) return
   const inbox = data.running.inbox ?? []
   data.running = null
+  delete data.capacityWait
   const ids = new Set(turn.messages.map((m) => m.ts))
   data.seen = data.seen.filter((ts) => !ids.has(ts))
   data.pending.unshift(...inbox)
@@ -252,6 +273,45 @@ export function abortStart(data: ThreadData, turn: Turn) {
   // way the first turn is still to come, so it still reads the history.
   if (inbox.length) data.historyUnread = true
   else if (!data.historyUnread) data.known = false
+}
+
+/** Rule 11: the thread is holding messages until its next try for a free sandbox. */
+export function waitingForCapacity(data: ThreadData, now: number): boolean {
+  return Boolean(data.capacityWait && data.pending.length && now < data.capacityWait.retryAt)
+}
+
+/** Rule 11: a wait with no turn running and nothing in line is over; forget it. */
+function clearStaleWait(data: ThreadData) {
+  if (data.capacityWait && !data.running && !data.pending.length) delete data.capacityWait
+}
+
+export type CapacityResult =
+  | { action: 'not-running' }
+  | { action: 'deferred'; firstWait: boolean; retryAt: number; statusTs?: string }
+  | { action: 'give-up'; waitedMs: number }
+
+/**
+ * Rule 11: the sandbox provider refused the turn because every sandbox the account may run is in
+ * use. Put the turn's messages (and follow-ups it was handed) back in line and try again in
+ * CAPACITY_RETRY_MS. After CAPACITY_MAX_WAIT_MS of waiting it gives up and changes nothing: the
+ * caller fails the turn as any other start failure.
+ */
+export function deferForCapacity(data: ThreadData, turn: Turn, opts: { now: number; jitterMs?: number }): CapacityResult {
+  if (data.running?.turnId !== turn.turnId) return { action: 'not-running' }
+  const since = data.capacityWait?.since ?? opts.now
+  if (opts.now - since >= CAPACITY_MAX_WAIT_MS) {
+    delete data.capacityWait
+    return { action: 'give-up', waitedMs: opts.now - since }
+  }
+  const { statusTs } = data.running
+  requeue(data, turn)
+  // The first turn reads the earlier thread messages; its retry must still read them.
+  if (turn.firstTurn) data.historyUnread = true
+  const jitter = Math.max(-CAPACITY_JITTER_MS, Math.min(CAPACITY_JITTER_MS, opts.jitterMs ?? 0))
+  const retryAt = opts.now + CAPACITY_RETRY_MS + jitter
+  const firstWait = !data.capacityWait
+  data.capacityWait = { since, retryAt }
+  return { action: 'deferred', firstWait, retryAt, ...(statusTs ? { statusTs } : {}) }
 }
 
 /**
@@ -293,6 +353,7 @@ export function finish(data: ThreadData, turnId: string, opts: Clock & Partial<O
   if (running?.turnId !== turnId) return { accepted: false }
   data.running = null
   data.historyUnread = undefined
+  delete data.capacityWait
   data.lastActivityAt = opts.now
   if (opts.last) data.last = opts.last
   const { folded, returned } = settleInbox(running.inbox ?? [], { answered: opts.answered ?? false, taken: opts.taken })
@@ -410,7 +471,8 @@ export type AlarmResult =
  *
  * - A turn that ran past its limit (plus a margin for the reply to arrive) is treated as lost: its
  *   sandbox died or its callback never came. The thread is freed so it does not stay stuck forever.
- * - Messages waiting with no turn running (a queue send failed) start a turn.
+ * - Messages waiting with no turn running (a queue send failed) start a turn, once any wait for a
+ *   free sandbox is over (rule 11).
  * - A quiet thread whose sandbox is still awake is paused.
  */
 export function onAlarm(data: ThreadData, opts: Clock & { maxTurnMs: number; idlePauseMs: number }): AlarmResult {
@@ -419,6 +481,7 @@ export function onAlarm(data: ThreadData, opts: Clock & { maxTurnMs: number; idl
     if (opts.now < deadline) return { action: 'wait', until: deadline }
     const { turnId: lostTurnId, statusTs: lostStatusTs, inbox } = data.running
     data.running = null
+    delete data.capacityWait
     data.lastActivityAt = opts.now
     // A lost turn answered nothing, so its follow-ups run next (rule 7).
     data.pending.unshift(...(inbox ?? []))
@@ -427,6 +490,8 @@ export function onAlarm(data: ThreadData, opts: Clock & { maxTurnMs: number; idl
     return { action: 'stale', lostTurnId, lostStatusTs, next: takePending(data, opts) }
   }
   if (data.pausing) return { action: 'none' }
+  clearStaleWait(data)
+  if (waitingForCapacity(data, opts.now)) return { action: 'wait', until: data.capacityWait!.retryAt }
   const next = takePending(data, opts)
   if (next) return { action: 'start', next }
   if (data.parked) return { action: 'none' }
@@ -461,5 +526,5 @@ function begin(data: ThreadData, messages: SlackMessage[], firstTurn: boolean, o
   const author = messages.at(-1)?.user
   data.running = { turnId, startedAt: opts.now, model, ...(actionToken ? { actionToken } : {}), ...(author ? { author } : {}) }
   data.parked = false
-  return { turnId, messages, firstTurn, startedAt: opts.now, model }
+  return { turnId, messages, firstTurn, startedAt: opts.now, model, ...(data.capacityWait ? { capacityRetry: true } : {}) }
 }
