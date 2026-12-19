@@ -134,7 +134,11 @@ test('the hook blocks playwright cli and robot-like browse, and lets the rest th
     'sudo playwright cli eval 1', 'env playwright cli eval 1', 'command playwright cli eval 1', 'time playwright cli snapshot',
     'npx --yes playwright cli eval 1', 'npx playwright@1.66.1 cli eval 1', '"playwright" cli eval 1', 'if true; then playwright cli eval 1; fi',
     '{ playwright cli eval 1; }', 'env FOO=1 playwright-cli eval 1', 'NODE_OPTIONS="--require x.js" browse open http://x',
-    'LD_PRELOAD=/tmp/x.so browse snapshot', 'env NODE_OPTIONS=--require=x browse click e1', 'A=1 NODE_PATH=/x /usr/local/bin/browse snapshot', 'cd a\nbrowse eval 1', '/usr/local/bin/browse eval 1', 'browse click e1 && browse route "**/api"',
+    'LD_PRELOAD=/tmp/x.so browse snapshot', 'NODE_OPTIONS=$(</tmp/o) browse click e1', 'NODE_OPTIONS="a b" browse click e1',
+    'env -i LD_PRELOAD=/tmp/x.so browse snapshot', 'NODE_OPTIONS=`cat </tmp/o` browse click e1',
+    // CoS check of #22: forms the separate backtick check missed.
+    'NODE_OPTIONS=`cat</tmp/o`"" browse snapshot', "NODE_OPTIONS=`cat</tmp/o`'' browse snapshot", 'NODE_OPTIONS=`cat</tmp/o`x browse snapshot',
+    'NODE_OPTIONS=x`cat</tmp/o` browse snapshot', 'NODE_OPTIONS=""`cat</tmp/o` browse snapshot', 'NODE_OPTIONS=--require=`cat x` browse snapshot', 'x; NODE_OPTIONS=`cat x` A=1 browse snapshot', 'env NODE_OPTIONS=--require=x browse click e1', 'A=1 NODE_PATH=/x /usr/local/bin/browse snapshot', 'cd a\nbrowse eval 1', '/usr/local/bin/browse eval 1', 'browse click e1 && browse route "**/api"',
     "browse open --config=/tmp/c.json http://x"]) {
     assert.ok(check(bad), bad)
   }
@@ -155,7 +159,11 @@ test('the hook stays fast on long multi-line commands (CoS re-review of #21)', (
     'x;'.repeat(50000), 'A=1;'.repeat(25000), 'A=1|'.repeat(25000), 'A=1&'.repeat(25000), 'x|'.repeat(50000), '(x'.repeat(50000),
     '`x'.repeat(50000), '$(x'.repeat(33000), 'env -x;'.repeat(14000), 'npx -y;'.repeat(14000), 'a/b;'.repeat(25000),
     'playwright@x;'.repeat(7500), 'NODE_OPTIONS=a;'.repeat(7000), 'NODE_OPTIONS="a";'.repeat(6000),
-    '{"k":"v","a":[1,2,3]};'.repeat(4500), 'sudo A=1 env -i B=2 x;'.repeat(4500), 'NODE_OPTIONS="' + 'a\n'.repeat(50000), 'browse "' + 'a\n'.repeat(50000)]) {
+    '{"k":"v","a":[1,2,3]};'.repeat(4500),
+    // CoS check at 2fe00a3: LOADER_ENV's value class still took ( ) and backticks.
+    '(NODE_OPTIONS='.repeat(15000), '$(NODE_OPTIONS='.repeat(14000), '`NODE_OPTIONS='.repeat(15000), ')NODE_OPTIONS='.repeat(15000),
+    'NODE_OPTIONS=$(a)'.repeat(12000), 'NODE_OPTIONS=`a'.repeat(13000), 'NODE_OPTIONS=a'.repeat(15000), 'NODE_OPTIONS=`a` '.repeat(12000),
+    'NODE_OPTIONS=x`a`'.repeat(12000), ' NODE_OPTIONS=``'.repeat(12000), 'sudo A=1 env -i B=2 x;'.repeat(4500), 'NODE_OPTIONS="' + 'a\n'.repeat(50000), 'browse "' + 'a\n'.repeat(50000)]) {
     const t = performance.now()
     check(input)
     const ms = performance.now() - t

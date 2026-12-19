@@ -29,9 +29,12 @@ const DIRECT = new RegExp(START + ASSIGN + PREFIX +
   String.raw`(?:npx${SP}+(?:-${W}+${SP}+)*)?["']?(?:${W}*\/)?(?:playwright-cli|playwright(?:@${W}+)?["']?${SP}+cli)(?=\s|$|["'])`, 'm')
 const BROWSE = new RegExp(START + ASSIGN + String.raw`(?:${W}*\/)?browse((?:${SP}+(?:"[^"\n]*"|'[^'\n]*'|[^\s;&|)${BT}]+))*)`, 'gm')
 
-// NODE_OPTIONS and friends would run code inside browse itself, before it can drop them.
+// NODE_OPTIONS and friends would run code inside browse itself, before it can drop them. The value is
+// quoted parts, $(…), plain characters that stop at separators, and at most one `…` pair in the middle,
+// all inside this anchored pattern: a separate, unanchored backtick check turned out quadratic.
+const VALUE = String.raw`(?:"[^"\n]*"|'[^'\n]*'|\$\([^\s()${BT}]*\)|[^\s"';&|()${BT}])*`
 const LOADER_ENV = new RegExp(START + String.raw`(?:env${SP}+(?:-${W}+${SP}+)*)?` + ASSIGN +
-  String.raw`(?:NODE_OPTIONS|NODE_PATH|LD_PRELOAD|LD_LIBRARY_PATH)=(?:"[^"\n]*"|'[^'\n]*'|[^\s"';&|])*${SP}+${ASSIGN}(?:${W}*\/)?browse(?=\s|$)`, 'm')
+  String.raw`(?:NODE_OPTIONS|NODE_PATH|LD_PRELOAD|LD_LIBRARY_PATH)=${VALUE}(?:${BT}[^${BT}\n]*${BT}${VALUE})?${SP}+${ASSIGN}(?:${W}*\/)?browse(?=\s|$)`, 'm')
 
 /** Null to allow the command, otherwise the reason to block it. */
 export function check(command) {
