@@ -1,4 +1,7 @@
-#!/usr/bin/env node
+#!/usr/bin/env -S -u NODE_OPTIONS -u NODE_PATH -u LD_PRELOAD -u LD_LIBRARY_PATH node
+// The line above starts Node with the loader variables removed, so `NODE_OPTIONS=--require=x browse`
+// or `export NODE_OPTIONS=…; browse` cannot run code inside browse, however they are set. (GNU env's
+// -S and -u; childEnv() below also drops them for Playwright.)
 // `browse`: the Playwright CLI cut down to what a person at a browser can do. Click, type, press
 // keys, scroll, look, screenshot and record, but never run JavaScript on the page, mock the network
 // or edit cookies and storage. Checking a change this way means it really works for a user, and the

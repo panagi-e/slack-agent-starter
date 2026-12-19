@@ -15,6 +15,7 @@ import { createRoutine, deleteRoutine, listRoutines, listRuns, setRoutineStatus,
 import { isRoutineId } from './routines.ts'
 import { isPublicChannel } from './search.ts'
 import { channelInfo, slackApi } from './slack.ts'
+import { repairPage } from './status-repair.ts'
 import { threadStub } from './thread-stub.ts'
 import { checkUiChannel, checkUiRoutine, checkWrite, isThreadTs, isTranscriptKeyFor, pageFor, renderPage, uiHeaders, uiOrigin, workerOrigin } from './ui.ts'
 
@@ -29,6 +30,7 @@ import { checkUiChannel, checkUiRoutine, checkWrite, isThreadTs, isTranscriptKey
  *   /ui/routines         every routine            GET/POST /ui/api/routines, GET /ui/api/routines/runs
  *   /ui/channels         watched, default model, secrets (write-only)
  *                                                 GET/POST /ui/api/channels
+ *                        repair status reactions  POST /ui/api/repair-status {offset} (src/status-repair.ts)
  */
 export async function uiRoute(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url)
@@ -175,6 +177,17 @@ async function api(request: Request, env: Env, url: URL, email: string): Promise
     const routine = await setRoutineStatus(env, null, a.id, a.action === 'pause' ? 'paused' : 'active')
     if (!routine) return json({ ok: false, error: 'no such routine' }, 404)
     return json({ ok: true, routine })
+  }
+
+  if (path === '/repair-status') {
+    const offset = Number((body as { offset?: unknown } | null)?.offset ?? 0)
+    if (!Number.isInteger(offset) || offset < 0 || offset > 100_000) return json({ ok: false, error: 'offset must be a whole number' }, 400)
+    const result = await repairPage(env, offset)
+    const fixed = result.lines.filter((l) => l.removed.length || l.added).length
+    const failed = result.lines.filter((l) => l.error).length
+    for (const l of result.lines) if (l.error) console.warn(`repair ${l.channel}:${l.thread_ts}: ${l.error}`)
+    console.log(`ui: ${email} repaired status reactions, threads ${offset}+${result.lines.length}, ${fixed} changed, ${failed} failed`)
+    return json({ ok: true, ...result })
   }
 
   if (path === '/channels') {

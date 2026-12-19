@@ -60,6 +60,8 @@ export function syncSkills({ config, out, clone = gitClone, log = console.log })
       const label = `${src.repo ?? src.dir}${src.path ? '/' + src.path : ''}`
       if (existsSync(from) && lstatSync(from).isSymbolicLink()) throw new Error(`${label} is a symlink; list the real folder`)
       if (!existsSync(join(from, 'SKILL.md'))) throw new Error(`${label} has no SKILL.md`)
+      // A skill at a repo's root would be named after the temporary clone folder: require "name".
+      if (src.repo && from === temps.at(-1) && !src.name) throw new Error(`${label} is the repo's root; set "name" (lowercase letters, digits, dashes)`)
       const name = src.name ?? basename(from)
       if (!NAME_RE.test(name)) throw new Error(`bad skill name "${name}"; set "name" (lowercase letters, digits, dashes)`)
       if (names.includes(name)) throw new Error(`two skills named "${name}"`)

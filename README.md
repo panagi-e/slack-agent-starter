@@ -18,6 +18,8 @@ What it does:
   whole thread (👀 while working, then ✅, ❓, ❌ or 🛑), so the channel view shows where each stands.
   The top message gets ✅ only when nothing is left open: while the thread follows a PR that is not
   merged or closed, it wears 🟡, and turns ✅ when that PR is merged or closed.
+  If a top message ever wears two statuses, **Repair status reactions** on the web UI's Recent
+  threads page puts exactly one, right status back on every thread.
 - **Files both ways.** Files you drop in the thread reach Claude; Claude can post files and canvases back.
 - **Workspace search**, public channels only.
 - **Pick the model** per thread (`!model opus|sonnet|haiku`) or per channel.
@@ -639,7 +641,9 @@ migrations, then the deploy, then a check that the Worker answers. It is off unt
 
 The workflow fills these into a `wrangler.local.jsonc` (`scripts/live-config.mjs`), so the live
 settings never go in a committed file. Secrets stay where setup put them, on the Worker. To
-redeploy by hand, use **Run workflow** on the Actions tab. Migrations run before the new code goes
+redeploy by hand, use **Run workflow** on the Actions tab. It does not rebuild the sandbox image:
+a change to `template/` or your skills goes live only after `npm run template:build`
+([SETUP.md](SETUP.md) step 10). Migrations run before the new code goes
 live, so a failed deploy can leave the database one step ahead: keep migrations additive (new tables
 and columns, never drop or rename one the live code still reads).
 
