@@ -1,7 +1,7 @@
 // The sandbox image gets the owner's skills from skills.local.json (scripts/sync-skills.mjs), and the
 // private ones never enter git.
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
@@ -55,6 +55,44 @@ test('refuses bad sources', () => {
   assert.throws(run([{ dir: t }]), /no SKILL\.md/)
   assert.throws(run([{}]), /"repo" or "dir"/)
   assert.throws(run([{ repo: 'a/b', path: 'x' }, { repo: 'c/d', path: 'x' }]), /two skills named/)
+})
+
+test('leaves out .env files and refuses symlinks, which would be dead links in the image', () => {
+  const t = mkdtempSync(join(tmpdir(), 'sync-'))
+  const out = join(t, 'out')
+  const config = join(t, 'c.json')
+  const local = skill(t, 'gamma')
+  writeFileSync(join(local, '.env'), 'SECRET=1')
+  writeFileSync(join(local, '.env.local'), 'SECRET=1')
+  writeFileSync(config, JSON.stringify([{ dir: local }]))
+  syncSkills({ config, out, log: quiet })
+  assert.deepEqual(readdirSync(join(out, 'gamma')).sort(), ['SKILL.md'])
+
+  const linked = join(t, 'linked')
+  symlinkSync(local, linked)
+  writeFileSync(config, JSON.stringify([{ dir: linked }]))
+  assert.throws(() => syncSkills({ config, out, log: quiet }), /is a symlink/)
+
+  symlinkSync('/etc/hostname', join(local, 'host'))
+  writeFileSync(config, JSON.stringify([{ dir: local }]))
+  assert.throws(() => syncSkills({ config, out, log: quiet }), /holds a symlink/)
+  assert.ok(!existsSync(join(out, 'gamma')))
+
+  const outside = skill(t, 'delta')
+  const clone = (_r: string, into: string) => symlinkSync(outside, join(into, 'delta'))
+  writeFileSync(config, JSON.stringify([{ repo: 'a/b', path: 'delta' }]))
+  assert.throws(() => syncSkills({ config, out, clone, log: quiet }), /through a symlink/)
+})
+
+test('a skill at the repo root needs "name"', () => {
+  const t = mkdtempSync(join(tmpdir(), 'sync-'))
+  const out = join(t, 'out')
+  const config = join(t, 'c.json')
+  const clone = (_r: string, into: string) => writeFileSync(join(into, 'SKILL.md'), '---\nname: x\n---\n')
+  writeFileSync(config, JSON.stringify([{ repo: 'a/b' }]))
+  assert.throws(() => syncSkills({ config, out, clone, log: quiet }), /set "name"/)
+  writeFileSync(config, JSON.stringify([{ repo: 'a/b', name: 'root-skill' }]))
+  assert.deepEqual(syncSkills({ config, out, clone, log: quiet }), ['root-skill'])
 })
 
 test('private skill lists and copied skills are kept out of git, and the image installs them', () => {

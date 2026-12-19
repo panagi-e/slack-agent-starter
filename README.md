@@ -305,8 +305,16 @@ and the image puts them in `~/.claude/skills`. Both the list and the copies are 
 private skill never lands in this repo. Claude picks a skill by its description, so you add no line
 to `box/CLAUDE.md`. To check: ask the bot in a new thread which skills it has.
 
-The image also has Playwright and a headless Chromium, which browser skills (screenshots, mock-ups)
-need. Delete that block in `template/Dockerfile` if your bot never uses a browser.
+Know what that means before you list a private skill. It is not in git, but it **is uploaded to
+your sandbox provider** (E2B or Impello) as part of the image. It **steers every thread** in every
+channel the bot is in. And **anyone who can message the bot can ask it to print the skill**. So put
+no secrets, tokens or anything you would not show those people in a skill. For a skill that sits
+at a repo's root, add `"name": "my-skill"`; otherwise the name comes from the folder. Symlinks are
+refused and `.env*` files are left out.
+
+The image also has Playwright (pinned) and a headless Chromium, which browser skills (screenshots,
+recordings, mock-ups) need. They add about 570 MB to the image. Delete that block in
+`template/Dockerfile` if your bot never uses a browser.
 
 ## Pick the model
 

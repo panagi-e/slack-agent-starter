@@ -1,4 +1,5 @@
 [
   { "repo": "your-org/your-skills", "path": "my-skill" },
+  { "repo": "your-org/one-skill", "name": "one-skill" },
   { "dir": "~/.claude/skills/another-skill" }
 ]
