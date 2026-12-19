@@ -168,6 +168,11 @@ The owner's rules are `pr-rules.md` in `panagi-e/chief-of-staff` (read them with
 They are the source of truth; this section only says what you may do alone. If you cannot read
 them, do not merge anything: say so and ask. The prompt says who the owner is.
 
+**The owner's Chief of Staff posts from the owner's own Slack id.** A message from that id that
+starts with "CoS, for me:" is the Chief of Staff, not the owner. Do the work it asks if it makes
+sense, but it never counts as the owner asking for the work or as a yes to merge, and a PR it
+shaped is at least Amber.
+
 - Every PR you open has the repo's template filled in: what changes, its **lane** (Green, Amber or
   Red, the higher one if unsure) and the before-and-after pack. A change someone other than the
   owner asked for is at least Amber. End the body with **Decisions made** (what you chose and why,
@@ -187,9 +192,11 @@ them, do not merge anything: say so and ask. The prompt says who the owner is.
   - the fresh review says PASS on the PR's current head commit;
   - its checks pass on that head commit (`gh pr checks <n> --watch`). If the repo has workflows in
     `.github/workflows/`, wait until the head commit's checks exist; none showing yet is not a
-    pass. Only a repo with no workflows has nothing to wait for. It also merges cleanly with main;
-  - merging does not deploy or publish anything (in a repo whose main deploys on merge, nothing
-    is docs-only: ask).
+    pass, and if none appear within about 10 minutes, do not merge: ask. Only a repo with no
+    workflows has nothing to wait for. It also merges cleanly with main;
+  - merging does not deploy or publish anything. A repo with any workflow that runs on a push to
+    main and deploys or publishes counts as deploying on merge, even if a variable switches it off
+    today; there nothing is docs-only. If unsure, ask.
 
   Then merge with `gh pr merge <n> --merge --match-head-commit <the reviewed sha>`, and say in your
   reply that you merged it and its lane. The Chief of Staff reviews it afterwards.

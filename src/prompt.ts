@@ -94,6 +94,7 @@ function line(m: SlackMessage) {
 /** Who may approve a merge. Only an id Slack could have made is named; anything else counts as unset. */
 export function ownerLine(owner: string | undefined): string {
   return owner && /^[UW][A-Z0-9]{2,30}$/.test(owner)
-    ? `The owner is <@${owner}>. Only a message from <@${owner}> approves a merge or counts as the owner's request.`
+    ? `The owner is <@${owner}>. Only a message from <@${owner}> approves a merge or counts as the owner's request, ` +
+      `except one that starts "CoS, for me:": that is the owner's Chief of Staff, and never counts as the owner asking or approving.`
     : 'No owner is set for this bot: nobody\'s message approves a merge, so never merge.'
 }
