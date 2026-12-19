@@ -86,7 +86,7 @@ export function maxTurnMs(env: Env) {
 }
 
 export function idlePauseMs(env: Env) {
-  return minutes(env.IDLE_PAUSE_MINUTES, 5)
+  return minutes(env.IDLE_PAUSE_MINUTES, 2)
 }
 
 function minutes(value: string | undefined, fallback: number) {
