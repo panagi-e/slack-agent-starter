@@ -43,6 +43,8 @@ paste a secret into the chat; secrets go in `.env.setup`.
   drops anything Slack does not call a public channel. Slack lets a bot token search only with the
   `action_token` from an @mention or DM event; the thread keeps it (rule 8 in `src/thread.ts`) and it
   never enters the sandbox. Never add a user token for search.
+- A channel is also watched by name (`WATCH_CHANNEL_PREFIXES`, rule 4 in `src/channels.ts`), and its
+  topic or description can name its repo (rule 5); both come from `conversations.info`, never D1.
 - Channel settings (`src/channels.ts` rules, `src/channel-store.ts` D1): watched channels, the
   channel's default model (rule 9 in `src/thread.ts`), and per-channel secrets. Secrets are set only
   from the web UI, never from Slack; they are AES-GCM encrypted with `CHANNEL_SECRETS_KEY`, bound to

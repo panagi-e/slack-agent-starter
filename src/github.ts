@@ -273,3 +273,29 @@ export async function pullsForCommit(env: Env, repo: string, sha: string, fetchI
     .map((p) => Number(p.number))
     .filter((n) => Number.isSafeInteger(n) && n > 0)
 }
+
+/**
+ * Is the repo one this token was minted for? Asked of GET /installation/repositories, never of
+ * GET /repos/{repo}: an App token can read every PUBLIC repo, so a 200 there proves nothing. The turn
+ * token is scoped to the App's repos minus the memory repo, so this is how a channel topic's repo is
+ * checked (rule 5 in src/channels.ts). Names compare case-blind. Any failure or timeout is "no".
+ */
+export async function repoReachable(token: string, repo: string, fetchImpl: typeof fetch = fetch, timeoutMs = 5000): Promise<boolean> {
+  if (!parseRepo(repo)) return false
+  const want = repo.toLowerCase()
+  try {
+    for (let page = 1; page <= Math.ceil(MAX_SCOPED_REPOS / 100) + 1; page++) {
+      const res = await fetchImpl(`https://api.github.com/installation/repositories?per_page=100&page=${page}`, {
+        headers: githubHeaders(token),
+        signal: AbortSignal.timeout(timeoutMs),
+      })
+      if (!res.ok) return false
+      const batch = ((await res.json()) as { repositories?: InstalledRepo[] }).repositories ?? []
+      if (batch.some((r) => String(r.full_name).toLowerCase() === want)) return true
+      if (batch.length < 100) return false
+    }
+    return false
+  } catch {
+    return false
+  }
+}

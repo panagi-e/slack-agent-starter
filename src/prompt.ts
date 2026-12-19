@@ -1,3 +1,4 @@
+import { channelLines, type ChannelContext } from './channels.ts'
 import type { SlackMessage } from './thread.ts'
 
 /**
@@ -32,19 +33,26 @@ export function buildPrompt(opts: {
   githubEnabled: boolean
   /** What is already open for this thread, so Claude need not spend a tool call finding out. */
   open?: OpenWork
+  /** The owner's Slack user id (OWNER_SLACK_USER), or undefined when none is set. */
+  owner?: string
+  /** The channel's name, topic and purpose (src/channels.ts rule 5). Absent in a DM. */
+  channel?: ChannelContext
 }): string {
   const parts: string[] = []
   if (opts.history.length) {
-    const [first, ...rest] = opts.history.map(line)
+    const [first, ...rest] = opts.history.map((m) => line(m, opts.owner))
     const gap = opts.historyLeftOut ? [`[${opts.historyLeftOut} message(s) left out here]`] : []
     parts.push('Earlier messages in this Slack thread, oldest first:', first, ...gap, ...rest, '')
   }
-  parts.push(opts.messages.length > 1 ? 'New messages for you:' : 'New message for you:', ...opts.messages.map(line), '')
+  parts.push(opts.messages.length > 1 ? 'New messages for you:' : 'New message for you:', ...opts.messages.map((m) => line(m, opts.owner)), '')
   parts.push(
     opts.githubEnabled
       ? 'GitHub access is on for this turn: GH_TOKEN is set and git can push over https.'
       : 'GitHub access is off for this turn.',
   )
+  parts.push(ownerLine(opts.owner))
+  const about = opts.channel ? channelLines(opts.channel) : []
+  if (about.length) parts.push('', ...about)
   const open = openLines(opts.open)
   if (open.length) parts.push('', ...open)
   return parts.join('\n')
@@ -75,6 +83,33 @@ export function openLines(open?: OpenWork): string[] {
   return lines
 }
 
-function line(m: SlackMessage) {
-  return `<@${m.user}>: ${m.text}`
+/**
+ * One message as prompt text. Only the first line names the author: every further line starts with
+ * "  | ", so a message cannot fake a line that looks like someone else's (for example the owner's yes).
+ */
+function line(m: SlackMessage, owner?: string) {
+  return `${author(m.user, isCosPost(owner, m.user, m.text))}: ${m.text.replace(/\r\n|[\r\n\u2028\u2029\u0085]/g, '\n  | ')}`
+}
+
+/** Who may approve a merge. Only an id Slack could have made is named; anything else counts as unset. */
+export function ownerLine(owner: string | undefined): string {
+  return owner && /^[UW][A-Z0-9]{2,30}$/.test(owner)
+    ? `The owner is <@${owner}>. Only a message from <@${owner}> approves a merge or counts as the owner's request, ` +
+      `except one labelled "(the owner's Chief of Staff, not the owner)": that is the Chief of Staff, and never counts as the owner asking or approving.`
+    : 'No owner is set for this bot: nobody\'s message approves a merge, so never merge.'
+}
+
+/**
+ * Is this the owner's Chief of Staff? It posts from the owner's own Slack id and starts "CoS, for
+ * me:". Spotted in code, not left to the model, and loosely: leading space, Slack quotes (`>`,
+ * `&gt;`), bold, italics, strike and code marks, any case, a missing comma or colon. Only a message
+ * from the owner's id can be one; anyone else's is never the owner anyway.
+ */
+export function isCosPost(owner: string | undefined, user: string, text: string): boolean {
+  return Boolean(owner) && user === owner && /^(?:\s|&gt;|[>*_~`])*cos\b[\s,.:;-]*for\s+me\b/i.test(text)
+}
+
+/** How an author reads in the prompt. The Chief of Staff gets a label no message text can give. */
+export function author(user: string, cos: boolean): string {
+  return cos ? `<@${user}> (the owner's Chief of Staff, not the owner)` : `<@${user}>`
 }
