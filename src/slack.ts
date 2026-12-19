@@ -43,6 +43,8 @@ const FORM_METHODS = new Set([
   'agents.conversations.archive',
   'agents.sessions.setStatus',
   'conversations.replies',
+  'reactions.get',
+  'auth.test',
   'conversations.history',
   'users.info',
   'files.info',
@@ -104,12 +106,42 @@ export function splitMessage(text: string, max = CHUNK_CHARS): string[] {
   return chunks
 }
 
-/** Reactions are a status light, never worth failing a turn over. */
+/**
+ * Reactions are a status light, never worth failing a turn over. A rate-limited call is tried
+ * again once: a swallowed `ratelimited` on a remove is how a 👀 got left next to a ✅.
+ */
 export async function react(env: Env, channel: string, ts: string, add: string | null, remove: string | null = null) {
   const calls: Promise<unknown>[] = []
-  if (remove) calls.push(slackApi(env, 'reactions.remove', { channel, timestamp: ts, name: remove }))
-  if (add) calls.push(slackApi(env, 'reactions.add', { channel, timestamp: ts, name: add }))
+  if (remove) calls.push(reactionCall(env, 'reactions.remove', { channel, timestamp: ts, name: remove }))
+  if (add) calls.push(reactionCall(env, 'reactions.add', { channel, timestamp: ts, name: add }))
   await Promise.allSettled(calls)
+}
+
+export const REACTION_RETRY_MS = { value: 1500 }
+
+async function reactionCall(env: Env, method: string, args: Record<string, unknown>) {
+  try {
+    return await slackApi(env, method, args)
+  } catch (err) {
+    if (!/ratelimited/.test((err as Error).message)) throw err
+    await new Promise((r) => setTimeout(r, REACTION_RETRY_MS.value))
+    return slackApi(env, method, args)
+  }
+}
+
+let botUser: Promise<string> | null = null
+/** The bot's own Slack user id (auth.test), asked once per isolate. */
+export function botUserId(env: Env): Promise<string> {
+  botUser ??= slackApi(env, 'auth.test', {}).then((r) => String(r.user_id ?? ''))
+  botUser.catch(() => (botUser = null))
+  return botUser
+}
+
+/** The reactions the bot itself has on a message (reactions.get), by emoji name. */
+export async function ownReactions(env: Env, channel: string, ts: string): Promise<string[]> {
+  const [me, r] = await Promise.all([botUserId(env), slackApi(env, 'reactions.get', { channel, timestamp: ts, full: true })])
+  const reactions = ((r.message as { reactions?: { name: string; users?: string[] }[] } | undefined)?.reactions ?? [])
+  return reactions.filter((x) => me && x.users?.includes(me)).map((x) => x.name)
 }
 
 // Slack's largest page, and how many we walk before settling for what we have.

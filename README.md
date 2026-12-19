@@ -18,6 +18,8 @@ What it does:
   whole thread (👀 while working, then ✅, ❓, ❌ or 🛑), so the channel view shows where each stands.
   The top message gets ✅ only when nothing is left open: while the thread follows a PR that is not
   merged or closed, it wears 🟡, and turns ✅ when that PR is merged or closed.
+  If a top message ever wears two statuses, **Repair status reactions** on the web UI's Recent
+  threads page puts exactly one, right status back on every thread.
 - **Files both ways.** Files you drop in the thread reach Claude; Claude can post files and canvases back.
 - **Workspace search**, public channels only.
 - **Pick the model** per thread (`!model opus|sonnet|haiku`) or per channel.

@@ -90,7 +90,33 @@ async function threads() {
           ),
         )
       : el('p', { class: 'muted' }, 'No transcripts yet. They appear here after a thread’s first turn ends.'),
+    ...(threads.length ? [repairBox()] : []),
   )
+}
+
+// Puts exactly one, right status reaction on every thread's top message (src/status-repair.ts).
+function repairBox() {
+  const out = el('p', { class: 'muted' })
+  const btn = el('button', { type: 'button' }, 'Repair status reactions')
+  btn.onclick = async () => {
+    btn.disabled = true
+    let offset = 0, seen = 0, changed = 0, failed = 0
+    try {
+      while (offset !== null) {
+        out.textContent = `Checking threads… ${seen} so far, ${changed} fixed.`
+        const r = await api('/repair-status', { offset })
+        seen += r.lines.length
+        changed += r.lines.filter((l) => l.removed.length || l.added).length
+        failed += r.lines.filter((l) => l.error).length
+        offset = r.next
+      }
+      out.textContent = `Done: ${seen} threads checked, ${changed} fixed${failed ? `, ${failed} could not be read` : ''}.`
+    } catch (err) {
+      out.textContent = `Stopped: ${err.message}`
+    }
+    btn.disabled = false
+  }
+  return el('div', {}, el('h2', {}, 'Status reactions'), el('p', {}, 'Each thread’s top message should wear one status: 👀, ✅, 🟡, ❓, ❌ or 🛑. This takes off any extra and puts on the right one.'), btn, out)
 }
 
 function followHref(channel, thread) {

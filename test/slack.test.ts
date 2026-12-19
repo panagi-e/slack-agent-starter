@@ -107,6 +107,8 @@ test("setThreadStatus puts one status on the thread's top message and takes the 
   assert.ok(calls.includes('reactions.add 1.0 question'))
   for (const e of THREAD_STATUS_EMOJIS.filter((e) => e !== 'question')) assert.ok(calls.includes(`reactions.remove 1.0 ${e}`))
   assert.equal(calls.length, THREAD_STATUS_EMOJIS.length)
+  // The old statuses come off before the new one goes on, so an overlapping writer cannot leave two.
+  assert.equal(calls.at(-1), 'reactions.add 1.0 question')
 
   calls.length = 0
   await setThreadStatus(env, 'C1', '1.0', '1.0', 'eyes')
@@ -119,4 +121,52 @@ test('the thread is ✅ only when nothing is left open, like a followed PR', asy
   assert.equal(threadStatusEmoji('white_check_mark', true), 'large_yellow_circle')
   // Already not done: left as they are.
   for (const e of ['question', 'x', 'octagonal_sign']) assert.equal(threadStatusEmoji(e, true), e)
+})
+
+test('a rate-limited reaction is tried again, so a 👀 is not left next to a ✅', async (t) => {
+  const { react, REACTION_RETRY_MS } = await import('../src/slack.ts')
+  REACTION_RETRY_MS.value = 0
+  let n = 0
+  t.mock.method(globalThis, 'fetch', async () => {
+    n++
+    return new Response(n === 1 ? '{"ok":false,"error":"ratelimited"}' : '{"ok":true}', { headers: { 'Content-Type': 'application/json' } })
+  })
+  await react({ SLACK_BOT_TOKEN: 'x' } as never, 'C1', '1.0', null, 'eyes')
+  assert.equal(n, 2)
+})
+
+test("the top message's right status comes from the thread: running, or how its last turn ended", async () => {
+  const { desiredThreadStatus } = await import('../src/reactions.ts')
+  const last = (outcome: string) => ({ at: 1, outcome, reply: '' }) as never
+  const view = (o: object) => ({ running: null, queued: 0, title: null, last: null, ...o }) as never
+  assert.equal(desiredThreadStatus(null, false), null)
+  assert.equal(desiredThreadStatus(view({}), false), null)
+  assert.equal(desiredThreadStatus(view({ running: { startedAt: 1, stopping: false }, last: last('answered') }), false), 'eyes')
+  assert.equal(desiredThreadStatus(view({ last: last('answered') }), false), 'white_check_mark')
+  assert.equal(desiredThreadStatus(view({ last: last('answered') }), true), 'large_yellow_circle')
+  assert.equal(desiredThreadStatus(view({ last: last('question') }), true), 'question')
+  assert.equal(desiredThreadStatus(view({ last: last('failed') }), false), 'x')
+  assert.equal(desiredThreadStatus(view({ last: last('stopped') }), false), 'octagonal_sign')
+})
+
+test('statusFix leaves exactly the right status and never touches other reactions', async () => {
+  const { statusFix } = await import('../src/reactions.ts')
+  assert.deepEqual(statusFix(['eyes', 'white_check_mark'], 'white_check_mark'), { remove: ['eyes'], add: null })
+  assert.deepEqual(statusFix(['large_yellow_circle', 'white_check_mark', 'tada'], 'white_check_mark'), { remove: ['large_yellow_circle'], add: null })
+  assert.deepEqual(statusFix(['eyes'], 'x'), { remove: ['eyes'], add: 'x' })
+  assert.deepEqual(statusFix(['tada'], 'white_check_mark'), { remove: [], add: 'white_check_mark' })
+  assert.deepEqual(statusFix(['eyes', 'white_check_mark'], null), { remove: [], add: null }, 'unknown: leave it alone')
+})
+
+test("ownReactions reads only the bot's own reactions on a message", async (t) => {
+  const { ownReactions } = await import('../src/slack.ts')
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    const m = String(url).split('/').at(-1)
+    const body =
+      m === 'auth.test'
+        ? { ok: true, user_id: 'UBOT' }
+        : { ok: true, message: { reactions: [{ name: 'eyes', users: ['UBOT'] }, { name: 'white_check_mark', users: ['UBOT', 'U1'] }, { name: 'tada', users: ['U1'] }] } }
+    return new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } })
+  })
+  assert.deepEqual(await ownReactions({ SLACK_BOT_TOKEN: 'x' } as never, 'C1', '1.0'), ['eyes', 'white_check_mark'])
 })
