@@ -623,3 +623,51 @@ test('reconcile runs on the planned quarter hours, even when the Cron Trigger st
   assert.equal(reconcileDue(q - 60_000), false)
   assert.equal(reconcileDue(q + 59_999), true, 'scheduledTime within the planned minute')
 })
+
+test('a closed note Slack refuses keeps the follow, so the next reconcile posts it; a null PR is logged', async () => {
+  const { env: db } = fakeD1()
+  await followPr(db, follow(), NOW)
+  await followPr(db, { ...follow('CHANNELA', '200.0'), number: 13, url: 'https://github.com/acme/widgets/pull/13' }, NOW)
+  const world = fakeWorld(db)
+  const pull = (async (_e: unknown, _r: string, n: number) => (n === 12 ? { state: 'closed', merged: true } : null)) as never
+  const refusing = (async () => Response.json({ ok: false, error: 'ratelimited' })) as typeof fetch
+  const warned: string[] = []
+  const errored: string[] = []
+  const [warn, error] = [console.warn, console.error]
+  console.warn = (...a: unknown[]) => void warned.push(String(a[0]))
+  console.error = (...a: unknown[]) => void errored.push(String(a[0]))
+  try {
+    assert.equal(await withFetch(refusing, () => reconcileFollows(world.env, NOW + 1, pull)), 0)
+  } finally {
+    ;[console.warn, console.error] = [warn, error]
+  }
+  assert.equal((await getFollow(db, PR))!.status, 'active', 'reopened for the next run')
+  assert.ok(errored.some((m) => /could not post the closed note/.test(m)))
+  assert.ok(warned.some((m) => /acme\/widgets#13: GitHub shows no such PR/.test(m)), 'a null PR is logged, not skipped silently')
+
+  assert.equal(await withFetch(world.fetchImpl as typeof fetch, () => reconcileFollows(world.env, NOW + 2, pull)), 1)
+  assert.equal((await getFollow(db, PR))!.status, 'ended')
+  assert.equal(world.slack.filter((c) => c.method === 'chat.postMessage').length, 1, 'the note, once')
+})
+
+test('closeThreadIfDone is quiet when there is no 🟡 to swap (❓, ❌ or 🛑 stays)', async () => {
+  const { env: db } = fakeD1()
+  await followPr(db, follow(), NOW)
+  const world = fakeWorld(db)
+  const fetchImpl = (async (url: string | URL, init?: RequestInit) => {
+    const method = String(url).split('/api/')[1]
+    world.slack.push({ method, body: JSON.parse(String(init?.body ?? '{}')) })
+    if (method === 'reactions.remove') return Response.json({ ok: false, error: 'no_reaction' })
+    return Response.json({ ok: true, ts: '600.0' })
+  }) as typeof fetch
+  const warned: unknown[] = []
+  const warn = console.warn
+  console.warn = (...a: unknown[]) => void warned.push(a)
+  try {
+    await withFetch(fetchImpl, () => reconcileFollows(world.env, NOW + 1, mergedPull))
+  } finally {
+    console.warn = warn
+  }
+  assert.deepEqual(statusCalls(world), ['reactions.remove large_yellow_circle'], 'no ✅ added')
+  assert.equal(warned.length, 0)
+})
