@@ -9,7 +9,7 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 
 const REQUIRED = ['D1_DATABASE_ID', 'MEMORY_REPO', 'WORKER_URL']
-const OPTIONAL = ['UI_HOST', 'ACCESS_TEAM_DOMAIN', 'ACCESS_AUD', 'WATCH_CHANNEL_PREFIXES']
+const OPTIONAL = ['UI_HOST', 'ACCESS_TEAM_DOMAIN', 'ACCESS_AUD', 'WATCH_CHANNEL_PREFIXES', 'OWNER_SLACK_USER']
 
 const missing = REQUIRED.filter((k) => !process.env[k])
 if (missing.length) {
