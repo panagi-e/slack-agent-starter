@@ -180,8 +180,10 @@ gets a token for the memory repo; see [Memory](#memory).
   thread resumes it in a few seconds with its history and files.
 - **Busy, queued.** When the provider refuses a sandbox because the account already runs as many
   as its plan allows (E2B's "maximum number of concurrent sandboxes"), the turn is not failed. The
-  thread posts "Busy, queued" once, its messages wear an ⏳, and it tries again every minute for up
-  to an hour (rule 11 in `src/thread.ts`). Messages sent meanwhile join that turn.
+  thread posts "Busy, queued" once, its messages and top message wear an ⏳, and it tries again
+  about every minute (±15 s, so threads refused together spread out) for up to an hour (rule 11 in
+  `src/thread.ts`). A retry first asks for a sandbox, so while the provider stays full it posts and
+  reacts nothing. Messages sent meanwhile join the line and run in the same turn.
 - **One turn at a time.** Each thread has a Cloudflare Durable Object that lets one Claude turn run at a
   time. A message with files that arrives during a turn gets an ⏳ and goes into the next turn.
 - **Follow-ups reach the running turn.** A plain follow-up sent while Claude works ("actually, use

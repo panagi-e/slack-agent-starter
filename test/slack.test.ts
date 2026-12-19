@@ -149,6 +149,9 @@ test("the top message's right status comes from the thread: running, or how its 
   assert.equal(desiredThreadStatus(view({ last: last('question') }), true), 'question')
   assert.equal(desiredThreadStatus(view({ last: last('failed') }), false), 'x')
   assert.equal(desiredThreadStatus(view({ last: last('stopped') }), false), 'octagonal_sign')
+  // Waiting for a free sandbox (src/thread.ts rule 11): messages in line, no turn running.
+  assert.equal(desiredThreadStatus(view({ queued: 2, last: last('answered') }), false), 'hourglass_flowing_sand')
+  assert.equal(desiredThreadStatus(view({ queued: 2, running: { startedAt: 1, stopping: false } }), false), 'eyes')
 })
 
 test('statusFix leaves exactly the right status and never touches other reactions', async () => {

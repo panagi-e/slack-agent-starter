@@ -37,9 +37,11 @@
  *    src/code-channels.ts rule 6) is posted the first time only, however many turns ask for it.
  * 11. A FULL SANDBOX PROVIDER HOLDS THE TURN, IT DOES NOT FAIL IT. When the provider refuses a
  *    sandbox because the account's concurrent limit is reached, the turn's messages go back in
- *    line and the thread retries every CAPACITY_RETRY_MS, up to CAPACITY_MAX_WAIT_MS. While it
- *    waits, new messages join the line instead of starting a turn of their own, so they keep
- *    their order. The wait is a fresh turn each retry, so it never eats into the turn's time limit.
+ *    line and the thread retries every CAPACITY_RETRY_MS (give or take CAPACITY_JITTER_MS, so
+ *    threads refused together do not retry in step), up to CAPACITY_MAX_WAIT_MS. While it waits,
+ *    a new message only joins the line; the alarm alone starts the retry, so a failed queue send
+ *    can never drop the messages that waited. Each retry is a fresh turn, so the wait never eats
+ *    into the turn's time limit. A wait with nothing left in line is stale and is cleared.
  */
 
 import { snippet, type LastTurn, type ThreadBoardView } from './board.ts'
@@ -70,6 +72,8 @@ export interface Turn {
   startedAt: number
   /** The model this turn runs on, fixed when the turn starts (rule 5). */
   model: ModelAlias
+  /** A retry after the provider was full (rule 11): its job checks for a sandbox before anything else. */
+  capacityRetry?: boolean
 }
 
 export interface ThreadData {
@@ -126,6 +130,8 @@ export interface RunningTurn {
 export const CAPACITY_RETRY_MS = 60_000
 /** How long it waits in all before it gives up and says so (rule 11). */
 export const CAPACITY_MAX_WAIT_MS = 60 * 60_000
+/** Each retry lands up to this much before or after CAPACITY_RETRY_MS (rule 11). */
+export const CAPACITY_JITTER_MS = 15_000
 
 /** How many message ids to remember for dedupe. Slack retries within minutes, not days. */
 const SEEN_LIMIT = 200
@@ -181,6 +187,7 @@ export function accept(data: ThreadData, msg: SlackMessage, opts: Clock & { ment
   if (data.seen.includes(msg.ts)) return { action: 'skip', reason: 'duplicate' }
 
   remember(data, msg.ts)
+  clearStaleWait(data)
   noteChannelModel(data, opts.channelModel)
   data.lastActivityAt = opts.now
   const firstTurn = !data.known || data.historyUnread === true
@@ -192,13 +199,12 @@ export function accept(data: ThreadData, msg: SlackMessage, opts: Clock & { ment
     if (msg.actionToken) data.running.actionToken = msg.actionToken
     return { action: 'midturn' }
   }
-  if (data.running || data.pausing || waitingForCapacity(data, opts.now)) {
+  // Rule 11: while the thread waits for a sandbox, only the alarm starts a turn.
+  if (data.running || data.pausing || data.capacityWait) {
     data.pending.push(msg)
     return { action: 'queued' }
   }
-  // Messages still waiting for a sandbox whose retry has not started yet go first (rule 11).
-  const waiting = data.capacityWait ? data.pending.splice(0) : []
-  return { action: 'start', turn: begin(data, [...waiting, msg], firstTurn, opts) }
+  return { action: 'start', turn: begin(data, [msg], firstTurn, opts) }
 }
 
 /**
@@ -258,6 +264,7 @@ export function abortStart(data: ThreadData, turn: Turn) {
   if (data.running?.turnId !== turn.turnId) return
   const inbox = data.running.inbox ?? []
   data.running = null
+  delete data.capacityWait
   const ids = new Set(turn.messages.map((m) => m.ts))
   data.seen = data.seen.filter((ts) => !ids.has(ts))
   data.pending.unshift(...inbox)
@@ -273,6 +280,11 @@ export function waitingForCapacity(data: ThreadData, now: number): boolean {
   return Boolean(data.capacityWait && data.pending.length && now < data.capacityWait.retryAt)
 }
 
+/** Rule 11: a wait with no turn running and nothing in line is over; forget it. */
+function clearStaleWait(data: ThreadData) {
+  if (data.capacityWait && !data.running && !data.pending.length) delete data.capacityWait
+}
+
 export type CapacityResult =
   | { action: 'not-running' }
   | { action: 'deferred'; firstWait: boolean; retryAt: number; statusTs?: string }
@@ -284,7 +296,7 @@ export type CapacityResult =
  * CAPACITY_RETRY_MS. After CAPACITY_MAX_WAIT_MS of waiting it gives up and changes nothing: the
  * caller fails the turn as any other start failure.
  */
-export function deferForCapacity(data: ThreadData, turn: Turn, opts: { now: number }): CapacityResult {
+export function deferForCapacity(data: ThreadData, turn: Turn, opts: { now: number; jitterMs?: number }): CapacityResult {
   if (data.running?.turnId !== turn.turnId) return { action: 'not-running' }
   const since = data.capacityWait?.since ?? opts.now
   if (opts.now - since >= CAPACITY_MAX_WAIT_MS) {
@@ -295,7 +307,8 @@ export function deferForCapacity(data: ThreadData, turn: Turn, opts: { now: numb
   requeue(data, turn)
   // The first turn reads the earlier thread messages; its retry must still read them.
   if (turn.firstTurn) data.historyUnread = true
-  const retryAt = opts.now + CAPACITY_RETRY_MS
+  const jitter = Math.max(-CAPACITY_JITTER_MS, Math.min(CAPACITY_JITTER_MS, opts.jitterMs ?? 0))
+  const retryAt = opts.now + CAPACITY_RETRY_MS + jitter
   const firstWait = !data.capacityWait
   data.capacityWait = { since, retryAt }
   return { action: 'deferred', firstWait, retryAt, ...(statusTs ? { statusTs } : {}) }
@@ -477,6 +490,7 @@ export function onAlarm(data: ThreadData, opts: Clock & { maxTurnMs: number; idl
     return { action: 'stale', lostTurnId, lostStatusTs, next: takePending(data, opts) }
   }
   if (data.pausing) return { action: 'none' }
+  clearStaleWait(data)
   if (waitingForCapacity(data, opts.now)) return { action: 'wait', until: data.capacityWait!.retryAt }
   const next = takePending(data, opts)
   if (next) return { action: 'start', next }
@@ -512,5 +526,5 @@ function begin(data: ThreadData, messages: SlackMessage[], firstTurn: boolean, o
   const author = messages.at(-1)?.user
   data.running = { turnId, startedAt: opts.now, model, ...(actionToken ? { actionToken } : {}), ...(author ? { author } : {}) }
   data.parked = false
-  return { turnId, messages, firstTurn, startedAt: opts.now, model }
+  return { turnId, messages, firstTurn, startedAt: opts.now, model, ...(data.capacityWait ? { capacityRetry: true } : {}) }
 }

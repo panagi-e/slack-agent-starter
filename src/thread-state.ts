@@ -10,6 +10,7 @@ import {
   authorView,
   boardView,
   afterPause,
+  CAPACITY_JITTER_MS,
   deferForCapacity,
   applyModelCommand,
   emptyThread,
@@ -59,7 +60,8 @@ export class ThreadState extends DurableObject<Env> {
     data.origin = origin
     const result = accept(data, msg, { mention, channelModel, ...this.clock() })
     if (result.action !== 'skip') await this.save(data)
-    if (result.action === 'start') await this.armAlarm(data)
+    // A message queued behind a wait for a sandbox (rule 11) relies on the alarm to start it.
+    if (result.action === 'start' || (result.action === 'queued' && data.capacityWait)) await this.armAlarm(data)
     return result
   }
 
@@ -76,7 +78,7 @@ export class ThreadState extends DurableObject<Env> {
     data.origin = origin
     const result = acceptRoutineRun(data, msg, { model, channelModel, ...this.clock() })
     if (result.action !== 'skip') await this.save(data)
-    if (result.action === 'start') await this.armAlarm(data)
+    if (result.action === 'start' || (result.action === 'queued' && data.capacityWait)) await this.armAlarm(data)
     return result
   }
 
@@ -125,7 +127,8 @@ export class ThreadState extends DurableObject<Env> {
   async deferForCapacity(turn: Turn): Promise<CapacityResult> {
     const data = await this.ctx.storage.get<ThreadData>('thread')
     if (!data) return { action: 'not-running' }
-    const result = deferForCapacity(data, turn, { now: Date.now() })
+    const jitterMs = Math.round((Math.random() * 2 - 1) * CAPACITY_JITTER_MS)
+    const result = deferForCapacity(data, turn, { now: Date.now(), jitterMs })
     if (result.action === 'not-running') return result
     await this.save(data)
     if (result.action === 'deferred') await this.armAlarm(data)

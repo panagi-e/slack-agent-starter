@@ -6,6 +6,7 @@ import {
   accept,
   afterPause,
   applyModelCommand,
+  CAPACITY_JITTER_MS,
   CAPACITY_MAX_WAIT_MS,
   CAPACITY_RETRY_MS,
   deferForCapacity,
@@ -528,17 +529,110 @@ test('a turn refused for capacity goes back in line, and the alarm retries it a 
   if (second.action === 'deferred') assert.equal(second.firstWait, false)
 })
 
-test('a message sent while the thread waits for a sandbox joins the line in order', () => {
+test('a message sent while the thread waits for a sandbox only joins the line; the alarm starts them all in order', () => {
   const data = fresh()
   const newTurnId = ids()
   const r = accept(data, msg('100.0'), { mention: true, now: 0, newTurnId })
   if (r.action !== 'start') throw new Error('expected a start')
   deferForCapacity(data, r.turn, { now: 1 })
   assert.deepEqual(accept(data, msg('101.0'), { mention: false, now: 2, newTurnId }), { action: 'queued' })
-  // After the retry time, a new message starts the turn with everything that waited, in order.
-  const late = accept(data, msg('102.0'), { mention: false, now: 2 + CAPACITY_RETRY_MS, newTurnId })
-  assert.equal(late.action, 'start')
-  if (late.action === 'start') assert.deepEqual(late.turn.messages.map((m) => m.ts), ['100.0', '101.0', '102.0'])
+  // Even after the retry time, a new message does not start a turn itself (a failed queue send
+  // from the events route would then drop the messages that waited).
+  assert.deepEqual(accept(data, msg('102.0'), { mention: false, now: 2 + CAPACITY_RETRY_MS, newTurnId }), { action: 'queued' })
+  assert.equal(data.running, null)
+  const retry = onAlarm(data, { maxTurnMs: 1000, idlePauseMs: 100, now: 2 + CAPACITY_RETRY_MS, newTurnId })
+  if (retry.action !== 'start') throw new Error('expected a retry')
+  assert.deepEqual(retry.next.messages.map((m) => m.ts), ['100.0', '101.0', '102.0'])
+  assert.equal(retry.next.capacityRetry, true)
+})
+
+test('a retry whose queue send fails goes back in line with every message', () => {
+  const data = fresh()
+  const newTurnId = ids()
+  const r = accept(data, msg('100.0'), { mention: true, now: 0, newTurnId })
+  if (r.action !== 'start') throw new Error('expected a start')
+  deferForCapacity(data, r.turn, { now: 0 })
+  accept(data, msg('101.0'), { mention: false, now: 1, newTurnId })
+  const retry = onAlarm(data, { maxTurnMs: 1000, idlePauseMs: 100, now: CAPACITY_RETRY_MS, newTurnId })
+  if (retry.action !== 'start') throw new Error('expected a retry')
+  requeue(data, retry.next)
+  assert.deepEqual(data.pending.map((m) => m.ts), ['100.0', '101.0'])
+  assert.ok(data.capacityWait)
+})
+
+test('the retry time is jittered, within bounds', () => {
+  const at = (jitterMs: number) => {
+    const data = fresh()
+    const r = accept(data, msg('100.0'), { mention: true, now: 0, newTurnId: ids() })
+    if (r.action !== 'start') throw new Error('expected a start')
+    const held = deferForCapacity(data, r.turn, { now: 0, jitterMs })
+    if (held.action !== 'deferred') throw new Error('expected deferred')
+    return held.retryAt
+  }
+  assert.equal(at(-5_000), CAPACITY_RETRY_MS - 5_000)
+  assert.equal(at(99_000), CAPACITY_RETRY_MS + CAPACITY_JITTER_MS)
+  assert.equal(at(-99_000), CAPACITY_RETRY_MS - CAPACITY_JITTER_MS)
+})
+
+test('a finished turn clears the wait, so the next refusal starts a fresh one', () => {
+  const data = fresh()
+  const newTurnId = ids()
+  const r = accept(data, msg('100.0'), { mention: true, now: 0, newTurnId })
+  if (r.action !== 'start') throw new Error('expected a start')
+  deferForCapacity(data, r.turn, { now: 0 })
+  const retry = onAlarm(data, { maxTurnMs: 1000, idlePauseMs: 100, now: CAPACITY_RETRY_MS, newTurnId })
+  if (retry.action !== 'start') throw new Error('expected a retry')
+  finish(data, retry.next.turnId, { now: CAPACITY_RETRY_MS + 5, newTurnId, answered: true })
+  assert.equal(data.capacityWait, undefined)
+  // Much later, a new refusal is a first wait again, not an instant give-up.
+  const later = CAPACITY_MAX_WAIT_MS * 3
+  const next = accept(data, msg('105.0'), { mention: false, now: later, newTurnId })
+  if (next.action !== 'start') throw new Error('expected a start')
+  assert.equal(next.turn.capacityRetry, undefined)
+  const held = deferForCapacity(data, next.turn, { now: later })
+  assert.equal(held.action, 'deferred')
+  if (held.action === 'deferred') assert.equal(held.firstWait, true)
+})
+
+test('a lost turn clears the wait', () => {
+  const data = fresh()
+  const newTurnId = ids()
+  const r = accept(data, msg('100.0'), { mention: true, now: 0, newTurnId })
+  if (r.action !== 'start') throw new Error('expected a start')
+  deferForCapacity(data, r.turn, { now: 0 })
+  const retry = onAlarm(data, { maxTurnMs: 1000, idlePauseMs: 100, now: CAPACITY_RETRY_MS, newTurnId })
+  if (retry.action !== 'start') throw new Error('expected a retry')
+  const lost = onAlarm(data, { maxTurnMs: 1000, idlePauseMs: 100, now: CAPACITY_RETRY_MS + 1000 + LOST_TURN_MARGIN_MS, newTurnId })
+  assert.equal(lost.action, 'stale')
+  assert.equal(data.capacityWait, undefined)
+})
+
+test('an undone start clears the wait', () => {
+  const data = fresh()
+  const newTurnId = ids()
+  const r = accept(data, msg('100.0'), { mention: true, now: 0, newTurnId })
+  if (r.action !== 'start') throw new Error('expected a start')
+  data.capacityWait = { since: 0, retryAt: 0 }
+  abortStart(data, r.turn)
+  assert.equal(data.capacityWait, undefined)
+})
+
+test('a stale wait with nothing in line is cleared, and the next message starts at once', () => {
+  const data = fresh()
+  const newTurnId = ids()
+  const r = accept(data, msg('100.0'), { mention: true, now: 0, newTurnId })
+  if (r.action !== 'start') throw new Error('expected a start')
+  finish(data, r.turn.turnId, { now: 1, newTurnId, answered: true })
+  data.capacityWait = { since: 0, retryAt: 10 }
+  const next = accept(data, msg('101.0'), { mention: false, now: 5, newTurnId })
+  assert.equal(next.action, 'start')
+  assert.equal(data.capacityWait, undefined)
+  // And the idle alarm clears one too.
+  const other = fresh()
+  other.known = true
+  other.capacityWait = { since: 0, retryAt: 10 }
+  onAlarm(other, { maxTurnMs: 1000, idlePauseMs: 100, now: 5, newTurnId })
+  assert.equal(other.capacityWait, undefined)
 })
 
 test('the wait for a sandbox gives up after the limit, and a finished turn clears it', () => {

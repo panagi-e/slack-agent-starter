@@ -8,7 +8,7 @@ import { threadFollows } from './pr-follow-store.ts'
 import { listRoutines } from './routine-store.ts'
 import { pendingWakes } from './wake-store.ts'
 import { modelId } from './models.ts'
-import { launchTurn } from './sandbox.ts'
+import { launchTurn, reserveThreadSandbox } from './sandbox.ts'
 import { busyNote, isCapacityError } from './capacity.ts'
 import { CAPACITY_MAX_WAIT_MS, CAPACITY_RETRY_MS } from './thread.ts'
 import { deleteMessage, postInThread, postMessage, react, threadHistory } from './slack.ts'
@@ -44,6 +44,9 @@ export async function runTurnJob(env: Env, job: TurnJob, attempt: number, maxAtt
   const { channel, threadTs, turn } = job
   const lastTs = turn.messages.at(-1)!.ts
   try {
+    // A retry after the provider was full checks for a sandbox first: while the provider stays
+    // full, each retry costs one call, not a status message, reactions and tokens (rule 11).
+    if (turn.capacityRetry) await reserveThreadSandbox(env, channel, threadTs)
     await react(env, channel, lastTs, WORKING_EMOJI)
     await setThreadStatus(env, channel, threadTs, lastTs, WORKING_EMOJI)
     // Messages that waited for this turn wore an hourglass, or an envelope if the last turn was
@@ -127,6 +130,7 @@ export async function runTurnJob(env: Env, job: TurnJob, attempt: number, maxAtt
       if ((await holdForCapacity(env, job)) === 'held') return
       failure = `every sandbox stayed in use for ${Math.round(CAPACITY_MAX_WAIT_MS / 60_000)} minutes. @mention me to try again.`
       fatal = true
+      await Promise.all(turn.messages.map((m) => react(env, channel, m.ts, null, QUEUED_EMOJI)))
     }
     // A wrong key or a missing secret fails the same way on every retry; say so at once.
     if (!fatal && attempt < maxAttempts) throw err
@@ -136,7 +140,7 @@ export async function runTurnJob(env: Env, job: TurnJob, attempt: number, maxAtt
     await setThreadStatus(env, channel, threadTs, lastTs, FAILED_EMOJI)
     // Free the thread, and start the next turn if messages arrived meanwhile.
     // Recorded as failed, so the board and the status repair (src/status-repair.ts) keep its ❌.
-    const last = lastTurn({ ok: false, error: `I could not start: ${(err as Error).message}` }, Date.now())
+    const last = lastTurn({ ok: false, error: `I could not start: ${failure}` }, Date.now())
     const done = await threadStub(env, channel, threadTs).finish(turn.turnId, { answered: false, last })
     if (done.accepted && done.statusTs) await deleteMessage(env, channel, done.statusTs)
   }
@@ -144,18 +148,21 @@ export async function runTurnJob(env: Env, job: TurnJob, attempt: number, maxAtt
 
 /**
  * Rule 11 in src/thread.ts: the provider has no free sandbox. The thread puts the turn back in
- * line and its alarm retries it. Here: take down the status message, swap 👀 for ⏳ on the turn's
- * messages, and post the "busy, queued" note once per wait. 'give-up' means it waited too long.
+ * line and its alarm retries it. On the first refusal of a wait only: take down the status
+ * message, swap 👀 for ⏳ on the turn's messages and the top message, and post "busy, queued".
+ * Later retries never got that far (they check for a sandbox first), so they touch nothing.
+ * 'give-up' means it waited too long.
  */
 async function holdForCapacity(env: Env, job: TurnJob): Promise<'held' | 'give-up'> {
   const { channel, threadTs, turn } = job
   const result = await threadStub(env, channel, threadTs).deferForCapacity(turn)
   if (result.action === 'give-up') return 'give-up'
-  console.warn(`turn ${turn.turnId}: no free sandbox; ${result.action === 'deferred' ? 'retrying in a minute' : 'turn already over'}`)
-  if (result.action !== 'deferred') return 'held'
+  console.warn(`turn ${turn.turnId}: no free sandbox; ${result.action === 'deferred' ? `retrying at ${new Date(result.retryAt).toISOString()}` : 'turn already over'}`)
+  if (result.action !== 'deferred' || !result.firstWait) return 'held'
   if (result.statusTs) await deleteMessage(env, channel, result.statusTs).catch(() => {})
   await Promise.all(turn.messages.map((m) => react(env, channel, m.ts, QUEUED_EMOJI, WORKING_EMOJI)))
-  if (result.firstWait) await postInThread(env, channel, threadTs, busyNote(CAPACITY_RETRY_MS, CAPACITY_MAX_WAIT_MS)).catch(() => {})
+  await setThreadStatus(env, channel, threadTs, turn.messages.at(-1)!.ts, QUEUED_EMOJI).catch(() => {})
+  await postInThread(env, channel, threadTs, busyNote(CAPACITY_RETRY_MS, CAPACITY_MAX_WAIT_MS)).catch(() => {})
   return 'held'
 }
 
