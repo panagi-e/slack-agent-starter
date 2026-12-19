@@ -62,5 +62,15 @@ RUN export LANG=C.UTF-8 GNUPGHOME="$(mktemp -d)" \
  && pg_ctlcluster 17 main stop \
  && echo manual > /etc/postgresql/17/main/start.conf
 
+# Verify and record (course lessons 046 and 134): a skill that checks a change in the browser as a
+# user would and posts a recording; `browse`, the Playwright CLI cut down to what a user can do; and
+# a hook that blocks `playwright cli` and robot-like `browse` commands. Needs the Playwright block
+# above. ~/.claude/settings.json holds only the hook; the runner adds its memory settings to it.
+COPY verify/browse.mjs verify/block-robot-browser.mjs verify/cli.config.json /usr/local/share/browse/
+COPY --chown=user:user verify/SKILL.md /home/user/.claude/skills/verify-and-record/SKILL.md
+COPY --chown=user:user verify/settings.json /home/user/.claude/settings.json
+RUN chmod 0755 /usr/local/share/browse/browse.mjs /usr/local/share/browse/block-robot-browser.mjs \
+ && ln -s /usr/local/share/browse/browse.mjs /usr/local/bin/browse
+
 # Your skills, copied in by `npm run skills:sync` (run by template:build) from skills.local.json.
 COPY --chown=user:user skills /home/user/.claude/skills
