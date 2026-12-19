@@ -638,7 +638,9 @@ migrations, then the deploy, then a check that the Worker answers. It is off unt
 
 The workflow fills these into a `wrangler.local.jsonc` (`scripts/live-config.mjs`), so the live
 settings never go in a committed file. Secrets stay where setup put them, on the Worker. To
-redeploy by hand, use **Run workflow** on the Actions tab. Migrations run before the new code goes
+redeploy by hand, use **Run workflow** on the Actions tab. It does not rebuild the sandbox image:
+a change to `template/` or your skills goes live only after `npm run template:build`
+([SETUP.md](SETUP.md) step 10). Migrations run before the new code goes
 live, so a failed deploy can leave the database one step ahead: keep migrations additive (new tables
 and columns, never drop or rename one the live code still reads).
 
