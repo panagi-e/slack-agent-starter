@@ -8,15 +8,18 @@ import { DONE_EMOJI, OPEN_EMOJI } from './reactions.ts'
 import { postMessage, react, slackApi } from './slack.ts'
 import type { AcceptResult } from './thread.ts'
 import { threadStub } from './thread-stub.ts'
+import { pendingWakes } from './wake-store.ts'
 
 /**
- * A followed PR was merged or closed. If that was the thread's last open work and no turn is
- * running, its top message goes from 🟡 to ✅. Only a 🟡 the bot put there is swapped: removing it
+ * A followed PR was merged or closed. If that was the thread's last open work (no other followed
+ * PR, no pending wake: the same test src/index.ts uses for 🟡) and no turn is running, its top
+ * message goes from 🟡 to ✅. Only a 🟡 the bot put there is swapped: removing it
  * fails when it is not there, so a ❓, ❌ or 🛑 is left alone.
  */
 async function closeThreadIfDone(env: Env, row: FollowRow) {
   const thread = { channel: row.channel, threadTs: row.thread_ts }
   if (await threadHasActiveFollow(env, thread)) return
+  if ((await pendingWakes(env, thread)).length > 0) return
   const { running } = await threadStub(env, row.channel, row.thread_ts).liveView()
   if (running) return
   await slackApi(env, 'reactions.remove', { channel: row.channel, timestamp: row.thread_ts, name: OPEN_EMOJI })
@@ -44,15 +47,31 @@ export const RECONCILE_EVERY_MIN = 15
 export const RECONCILE_BATCH = 25
 
 /**
+ * Whether the Cron Trigger run planned for `scheduledTime` (controller.scheduledTime, ms) is a
+ * reconcile run. The planned time, not the clock: a run that starts late still counts.
+ */
+export function reconcileDue(scheduledTime: number) {
+  return Math.floor(scheduledTime / 60_000) % RECONCILE_EVERY_MIN === 0
+}
+
+/**
  * The webhook can miss a merge or close (the App not subscribed to "Pull request" events, a
  * delivery that failed, a Worker that was down). Then the follow stays active for good and the
  * thread keeps its 🟡. So every RECONCILE_EVERY_MIN minutes this asks GitHub about the followed PRs
  * checked longest ago and ends the ones that are merged or closed. A PR GitHub cannot show (null:
  * App not installed, or deleted) is left alone and only marked checked: never guess "closed".
  */
-export async function reconcileFollows(env: Env, now = Date.now(), pull: typeof getPull = getPull) {
+export async function reconcileFollows(env: Env, now = Date.now(), pull: typeof getPull = getPull, batch = RECONCILE_BATCH) {
+  let rows: FollowRow[]
+  try {
+    rows = await followsToCheck(env, batch, now)
+  } catch (err) {
+    // A D1 error or a missing migration 0007: say so, or the reconcile silently never runs.
+    console.error('reconcile: could not read the followed PRs:', err)
+    return 0
+  }
   let ended = 0
-  for (const row of await followsToCheck(env, RECONCILE_BATCH, now)) {
+  for (const row of rows) {
     const name = `pr ${row.repo}#${row.number}`
     try {
       const pr = await pull(env, row.repo, row.number)

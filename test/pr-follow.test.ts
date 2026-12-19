@@ -24,7 +24,7 @@ import {
   wakeNote,
   wakePrompt,
 } from '../src/pr-follow.ts'
-import { githubWebhook, reconcileFollows, sweepPrFollows } from '../src/pr-follow-fire.ts'
+import { githubWebhook, reconcileDue, reconcileFollows, sweepPrFollows } from '../src/pr-follow-fire.ts'
 import { addEvent, claimBatch, dueWakes, endFollow, followPr, getFollow, pendingLines, unfollowPr } from '../src/pr-follow-store.ts'
 import { accept, abortStart, emptyThread, type ThreadData } from '../src/thread.ts'
 
@@ -292,7 +292,7 @@ test('only the thread that follows a PR can unfollow it', async () => {
 // ---------------------------------------------------------------------------------------------
 // The webhook and the sweep.
 
-function fakeWorld(db: { DB: D1Database }, opts: { secret?: string; failQueue?: boolean } = {}) {
+function fakeWorld(db: { DB: D1Database }, opts: { secret?: string; failQueue?: boolean; running?: boolean } = {}) {
   const threads = new Map<string, ThreadData>()
   const sent: unknown[] = []
   const slack: Array<{ method: string; body: Record<string, unknown> }> = []
@@ -306,6 +306,9 @@ function fakeWorld(db: { DB: D1Database }, opts: { secret?: string; failQueue?: 
     },
     async abortStart(t: never) {
       abortStart(threads.get(name)!, t)
+    },
+    async liveView() {
+      return { running: Boolean(opts.running) }
     },
   })
   const env = {
@@ -445,9 +448,11 @@ test('a merge posts the note now, ends the follow and drops waiting events', asy
     await githubWebhook(delivery('pull_request', merged), world.env)
     await githubWebhook(delivery('pull_request', merged), world.env)
   })
-  assert.equal(world.slack.length, 1, 'one note, even if GitHub sends it twice')
-  assert.equal(world.slack[0].body.thread_ts, '100.0')
-  assert.match(String(world.slack[0].body.text), /was merged by bob\. I've stopped following it\./)
+  const notes = world.slack.filter((c) => c.method === 'chat.postMessage')
+  assert.equal(notes.length, 1, 'one note, even if GitHub sends it twice')
+  assert.equal(notes[0].body.thread_ts, '100.0')
+  assert.match(String(notes[0].body.text), /was merged by bob\. I've stopped following it\./)
+  assert.deepEqual(statusCalls(world), ['reactions.remove large_yellow_circle', 'reactions.add white_check_mark'], 'the webhook swaps 🟡 for ✅ once')
   await withFetch(world.fetchImpl as typeof fetch, () => sweepPrFollows(world.env, Date.now() + 10 * WAKE_DELAY_MS))
   assert.equal(world.sent.length, 0, 'the waiting CI failure never wakes a merged PR')
   const after = await githubWebhook(delivery('check_run', failedCheck()), world.env)
@@ -525,4 +530,96 @@ test('reconcile ends follows whose PR GitHub shows merged or closed, once, and l
   }) as never
   assert.equal(await withFetch(world.fetchImpl as typeof fetch, () => reconcileFollows(world.env, NOW + 2, flaky)), 0)
   assert.deepEqual(asked.sort(), [13, 14])
+})
+
+// ---------------------------------------------------------------------------------------------
+// Reconcile: the thread status swap, what blocks it, the rotation, and the schedule.
+
+const mergedPull = (async () => ({ state: 'closed', merged: true })) as never
+const statusCalls = (world: { slack: Array<{ method: string; body: Record<string, unknown> }> }, ts = '100.0') =>
+  world.slack.filter((c) => c.method.startsWith('reactions.') && c.body.timestamp === ts).map((c) => `${c.method} ${c.body.name}`)
+
+test('reconcile turns the top message 🟡 into ✅ when the merged PR was the last open work', async () => {
+  const { env: db } = fakeD1()
+  await followPr(db, follow(), NOW)
+  const world = fakeWorld(db)
+  await withFetch(world.fetchImpl as typeof fetch, () => reconcileFollows(world.env, NOW + 1, mergedPull))
+  assert.deepEqual(statusCalls(world), ['reactions.remove large_yellow_circle', 'reactions.add white_check_mark'])
+})
+
+test('reconcile keeps 🟡 while the thread still has another followed PR, a pending wake, or a running turn', async () => {
+  // Another PR still followed in the same thread.
+  {
+    const { env: db } = fakeD1()
+    await followPr(db, follow(), NOW)
+    await followPr(db, { ...follow(), number: 13, url: 'https://github.com/acme/widgets/pull/13' }, NOW)
+    const world = fakeWorld(db)
+    const pull = (async (_e: unknown, _r: string, n: number) => (n === 12 ? { state: 'closed', merged: true } : { state: 'open' })) as never
+    assert.equal(await withFetch(world.fetchImpl as typeof fetch, () => reconcileFollows(world.env, NOW + 1, pull)), 1)
+    assert.deepEqual(statusCalls(world), [], 'PR 13 is still open')
+  }
+  // A wake still pending in the thread.
+  {
+    const { env: db, sqlite } = fakeD1()
+    await followPr(db, follow(), NOW)
+    sqlite
+      .prepare("INSERT INTO wakes (id, channel, thread_ts, origin, note, due_at, status, created_at) VALUES ('abc', 'CHANNELA', '100.0', 'https://agent.example', 'check', ?, 'pending', ?)")
+      .run(NOW + 86_400_000, NOW)
+    const world = fakeWorld(db)
+    assert.equal(await withFetch(world.fetchImpl as typeof fetch, () => reconcileFollows(world.env, NOW + 1, mergedPull)), 1)
+    assert.deepEqual(statusCalls(world), [], 'the wake is still open work')
+    // Once the wake has fired, nothing blocks the swap (a later close in the same thread).
+    sqlite.prepare("UPDATE wakes SET status = 'fired'").run()
+    await followPr(db, { ...follow(), number: 14, url: 'https://github.com/acme/widgets/pull/14' }, NOW)
+    await withFetch(world.fetchImpl as typeof fetch, () => reconcileFollows(world.env, NOW + 2, mergedPull))
+    assert.deepEqual(statusCalls(world), ['reactions.remove large_yellow_circle', 'reactions.add white_check_mark'])
+  }
+  // A turn running in the thread: it sets the status itself when it ends.
+  {
+    const { env: db } = fakeD1()
+    await followPr(db, follow(), NOW)
+    const world = fakeWorld(db, { running: true })
+    await withFetch(world.fetchImpl as typeof fetch, () => reconcileFollows(world.env, NOW + 1, mergedPull))
+    assert.deepEqual(statusCalls(world), [])
+  }
+})
+
+test('reconcile rotates through the followed PRs, longest-unchecked first', async () => {
+  const { env: db } = fakeD1()
+  for (const n of [12, 13, 14]) await followPr(db, { ...follow('CHANNELA', `${n}.0`), number: n, url: `https://github.com/acme/widgets/pull/${n}` }, NOW + n)
+  const world = fakeWorld(db)
+  const asked: number[] = []
+  const open = (async (_e: unknown, _r: string, n: number) => (asked.push(n), { state: 'open' })) as never
+  await reconcileFollows(world.env, NOW + 100, open, 2)
+  assert.deepEqual(asked, [12, 13], 'never checked: oldest follow first')
+  asked.length = 0
+  await reconcileFollows(world.env, NOW + 200, open, 2)
+  assert.deepEqual(asked, [14, 12], 'the unchecked one first, then the one checked longest ago')
+  asked.length = 0
+  await reconcileFollows(world.env, NOW + 300, open, 2)
+  assert.deepEqual(asked, [13, 12], 'ties on checked_at go to the older follow')
+})
+
+test('reconcile logs, and does not throw, when it cannot read the followed PRs', async () => {
+  const broken = { DB: { prepare: () => ({ bind: () => ({ all: async () => { throw new Error('no such column: checked_at') } }) }) } }
+  const errors: unknown[][] = []
+  const real = console.error
+  console.error = (...args: unknown[]) => void errors.push(args)
+  try {
+    assert.equal(await reconcileFollows(broken as never, NOW, mergedPull), 0)
+  } finally {
+    console.error = real
+  }
+  assert.equal(errors.length, 1)
+  assert.match(String(errors[0][0]), /reconcile: could not read the followed PRs/)
+  assert.match(String(errors[0][1]), /checked_at/)
+})
+
+test('reconcile runs on the planned quarter hours, even when the Cron Trigger starts late', () => {
+  const q = at('2026-12-19T10:15:00Z')
+  assert.equal(reconcileDue(q), true)
+  assert.equal(reconcileDue(at('2026-12-19T10:00:00Z')), true)
+  assert.equal(reconcileDue(q + 60_000), false)
+  assert.equal(reconcileDue(q - 60_000), false)
+  assert.equal(reconcileDue(q + 59_999), true, 'scheduledTime within the planned minute')
 })
