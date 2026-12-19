@@ -338,7 +338,9 @@ post a video and a screenshot into the thread (never to GitHub). Three parts, al
 - `browse` (in `/usr/local/bin`): Playwright's own CLI, cut down to what a person can do: open
   `localhost` pages, click, type, press keys, scroll, take snapshots, screenshots and video. It
   refuses running JavaScript on the page, mocking the network, editing cookies or storage, other
-  hosts and URL schemes, and Playwright or Node settings passed in through the environment.
+  hosts and URL schemes, Playwright or Node settings passed in through the environment, and saving
+  files outside `~/work/verify`. Only the URLs on its command line are checked: a link clicked or a
+  redirect on a localhost page can still leave localhost.
 - A Claude Code hook in `~/.claude/settings.json` that checks every Bash command and blocks calling
   `playwright cli` directly, or a `browse` command it would refuse. Hooks run even though the runner
   starts Claude with `--dangerously-skip-permissions` (checked by hand: the hook blocked commands

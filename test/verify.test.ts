@@ -16,7 +16,7 @@ const VERIFY = join(ROOT, 'template', 'verify')
 
 test('browse allows what a user does and refuses what a robot does', () => {
   for (const ok of [['open', 'http://localhost:3000'], ['click', 'e3'], ['fill', 'e5', 'a b'], ['press', 'Enter'],
-    ['snapshot'], ['screenshot', '--filename=x.png'], ['video-start', 'v.webm'], ['click', 'e1', '--button=right']]) {
+    ['snapshot'], ['screenshot', '--filename=/home/user/work/verify/x.png'], ['video-start', '/home/user/work/verify/v.webm'], ['click', 'e1', '--button=right']]) {
     assert.equal(refusal(ok), null, ok.join(' '))
   }
   for (const bad of [['eval', 'document.title'], ['run-code', 'x'], ['route', '**'], ['cookie-set', 'a', 'b'],
@@ -37,6 +37,23 @@ test('browse: the command comes first, so a flag cannot hide the real one (CoS r
   }
   for (const bad of [['click', 'e1', '-s', 'eval'], ['click', 'e1', '--session', 'x'], ['open', 'http://localhost:1', '--'], ['click', '-x', 'e1']]) {
     assert.match(refusal(bad), /blocked/, bad.join(' '))
+  }
+})
+
+test('browse: no --no-… flags, and files only inside ~/work/verify (CoS re-review of #21)', () => {
+  for (const bad of [['open', '--no-sandbox', 'http://localhost:1'], ['open', '--no-config', 'http://localhost:1'], ['click', 'e1', '--no-x']]) {
+    assert.match(refusal(bad), /is blocked/, bad.join(' '))
+  }
+  for (const bad of [['screenshot', '--filename=/home/user/.claude/settings.json'], ['screenshot', '--filename=x.png'],
+    ['screenshot', '--filename', '/home/user/work/verify/a.png'], ['snapshot', '--filename=/home/user/work/app/src/a.md'],
+    ['find', 'x', '--filename=/tmp/f'], ['video-start', '/home/user/.claude/settings.json'], ['video-start', 'check.webm'],
+    ['screenshot', '--filename=/home/user/work/verify/../../.claude/settings.json'], ['screenshot', '--filename=/home/user/work/verify'],
+    ['screenshot', '--filename=/home/user/work/verify-evil/a.png']]) {
+    assert.match(refusal(bad), /inside \/home\/user\/work\/verify/, bad.join(' '))
+  }
+  for (const ok of [['screenshot', '--filename=/home/user/work/verify/01.png'], ['video-start', '/home/user/work/verify/check.webm'],
+    ['snapshot', '--filename=/home/user/work/verify/s.md'], ['screenshot'], ['video-start'], ['video-start', '--size=800x600']]) {
+    assert.equal(refusal(ok), null, ok.join(' '))
   }
 })
 
@@ -79,7 +96,9 @@ test("browse asks Playwright's own parser for a second opinion", () => {
   assert.match(parserDisagrees(['open', 'http://localhost:1'], () => ({ _: ['open'], config: '/tmp/evil' })), /fixed config/)
   assert.match(parserDisagrees(['click', 'e1'], () => ({ _: ['click', 'e1'], s: 'x' })), /sessions/)
   assert.match(parserDisagrees(['open', 'http://localhost:1'], () => ({ _: ['open', 'javascript:1'], config: CONFIG })), /not a page/)
-  assert.equal(parserDisagrees(['click', 'e1'], null), null)
+  assert.match(parserDisagrees(['click', 'e1'], null), /could not be loaded/)
+  assert.match(parserDisagrees(['screenshot'], () => ({ _: ['screenshot'], filename: '/home/user/.claude/settings.json' })), /inside/)
+  assert.match(parserDisagrees(['video-start'], () => ({ _: ['video-start', '/tmp/v.webm'] })), /inside/)
 })
 
 test('browse drops environment settings that could slip code into the browser', () => {
@@ -106,10 +125,22 @@ test('the hook blocks playwright cli and robot-like browse, and lets the rest th
   }
   for (const ok of ['browse click e3', 'browse fill e5 "hello there"', 'npm test', 'git commit -m "browse eval docs"',
     'node shot.mjs', 'npx playwright test', 'browse --help 2>&1', 'browse click e3 > out.txt', 'browse', 'FOO=1 browse click e1',
+    'browse screenshot --filename="$HOME/work/verify/01.png"', 'browse video-start "$HOME/work/verify/check.webm"', 'browse open "$APP_URL"',
     'cat <<EOF\nNever run browse eval here.\nEOF', 'echo "use playwright cli to"', 'git commit -m "playwright cli docs"', 'echo browser', 'ls ~/.cache/ms-playwright']) {
     assert.equal(check(ok), null, ok)
   }
   assert.equal(check(undefined), null)
+})
+
+test('the hook stays fast on long multi-line commands (CoS re-review of #21)', () => {
+  const env = Array.from({ length: 4000 }, (_, i) => `KEY_${i}=value_${i}_abcdefgh`).join('\n')
+  for (const input of [`cat > .env <<EOF\n${env}\nEOF`, '\nA=1 '.repeat(20000), 'A=1\n'.repeat(25000), 'env A=1 \n'.repeat(12000),
+    'sudo \n'.repeat(20000), 'npx -y \n'.repeat(12000), 'NODE_OPTIONS="' + 'a\n'.repeat(50000), 'browse "' + 'a\n'.repeat(50000)]) {
+    const t = performance.now()
+    check(input)
+    const ms = performance.now() - t
+    assert.ok(ms < 250, `${ms.toFixed(0)} ms for ${(input.length / 1024).toFixed(0)} KB: ${JSON.stringify(input.slice(0, 30))}`)
+  }
 })
 
 test('the hook answers fast on hostile input, so it never times out and lets a command through (CoS review of #21)', () => {

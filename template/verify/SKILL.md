@@ -28,6 +28,9 @@ needs more, stop and say so.
 
 It opens only the app running here (`http(s)://localhost…`), and the command comes first
 (`browse click e3`, flags as `--name=value`). It cannot check a deployed site; say so if asked.
+Only the URLs you type are checked: a link or redirect on the page can still lead off localhost, so
+note in your reply if the flow left the app. Save files as full paths inside `~/work/verify`
+(`--filename="$HOME/work/verify/…"`); other paths are refused.
 
 Screenshots, videos and page snapshots go to `~/work/verify`. They show the app and its data, so
 they go to the Slack thread only: never commit them or attach them to GitHub.

@@ -13,6 +13,7 @@
 import { spawnSync } from 'node:child_process'
 import { realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
+import { isAbsolute, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 /** What a person can do in a browser, plus looking (snapshot, find, console) and recording. */
@@ -27,8 +28,18 @@ export const ALLOWED = new Set([
   'list', 'close-all',
 ])
 
-/** Flags that could slip code or a different browser setup in. */
-const BLOCKED_FLAGS = /^--(config|init-script|init-page|extension|cdp|profile|user-data-dir|storage-state)\b/
+/** Flags that could slip code or a different browser setup in, and their --no-… forms (which the
+ * parser reads as the same flag set to false). */
+const BLOCKED_FLAGS = /^--(no-)|^--(config|init-script|init-page|extension|cdp|profile|user-data-dir|storage-state)\b/
+
+/** Where screenshots, videos and saved snapshots may go: the same folder as cli.config.json's
+ * outputDir. Anywhere else, a file name could overwrite ~/.claude/settings.json or the app's code. */
+export const VERIFY_DIR = '/home/user/work/verify'
+
+/** True for an absolute path inside VERIFY_DIR. */
+export function inVerifyDir(file) {
+  return typeof file === 'string' && isAbsolute(file) && resolve(file).startsWith(VERIFY_DIR + '/')
+}
 
 // Fixed paths, and no settings from the environment: PLAYWRIGHT_MCP_INIT_SCRIPT, NODE_OPTIONS and the
 // like would slip code into the page or the browser.
@@ -66,8 +77,12 @@ export const USAGE = `usage: browse COMMAND [args]. Commands: ${[...ALLOWED].joi
 /** No command, or --help: print USAGE. */
 export const wantsHelp = (args) => !args.some((a) => !a.startsWith('-')) || args.includes('--help') || args.includes('-h')
 
-/** Null when the command is allowed (help counts), otherwise why not. */
-export function refusal(args) {
+const FILE_RULE = `browse: save files as a full path inside ${VERIFY_DIR}, like --filename=${VERIFY_DIR}/01-step.png or video-start ${VERIFY_DIR}/check.webm.`
+
+/** Null when the command is allowed (help counts), otherwise why not. The hook passes
+ * `{ paths: false }`: it sees words before the shell expands them ("$HOME/…", "$URL"), so URL and
+ * file checks are left to browse itself, which sees the real values. */
+export function refusal(args, { paths = true } = {}) {
   if (wantsHelp(args)) return null
   // The command must come first. Playwright's parser gives flags like -s/--session the next word as
   // their value, so `browse -s click eval x` would run eval if any later word counted as the command.
@@ -81,6 +96,12 @@ export function refusal(args) {
     if (a === '--') return 'browse: "--" is blocked.'
     if (/^-[^-]/.test(a) || /^--session\b/.test(a)) return `browse: ${a.split('=')[0]} is blocked; use the default session and --long=value flags.`
     if (BLOCKED_FLAGS.test(a)) return `browse: ${a.split('=')[0]} is blocked; the browser setup is fixed.`
+    if (paths && /^--filename(=|$)/.test(a) && !inVerifyDir(a.slice('--filename='.length))) return FILE_RULE
+  }
+  if (!paths) return null
+  if (cmd === 'video-start') {
+    const file = args.slice(1).find((a) => !a.startsWith('-'))
+    if (file !== undefined && !inVerifyDir(file)) return FILE_RULE
   }
   if (URL_COMMANDS.has(cmd)) {
     // Every other word must be a local URL: a flag's separate value could otherwise carry one along.
@@ -100,14 +121,17 @@ export function cliArgs(args) {
   return args[0] === 'open' ? ['cli', 'open', '--config', CONFIG, ...args.slice(1)] : ['cli', ...args]
 }
 
-/** A second opinion from Playwright's own parser, when it is installed: it must read the same command,
- * the fixed config and no session. Null when it agrees (or is not there), otherwise why not. */
+/** A second opinion from Playwright's own parser: it must read the same command, the fixed config, no
+ * session, local URLs and file names inside VERIFY_DIR. Null when it agrees; a refusal when it
+ * disagrees or cannot be loaded. */
 export function parserDisagrees(args, parse = loadParser()) {
-  if (!parse) return null
+  if (!parse) return "browse: Playwright's parser could not be loaded, so the command cannot be double-checked. Is Playwright installed in ~/.cache/visualise?"
   const parsed = parse(cliArgs(args).slice(1))
   if (parsed._?.[0] !== args[0]) return `browse: Playwright would read the command as "${parsed._?.[0]}", not "${args[0]}".`
   if (args[0] === 'open' && parsed.config !== CONFIG) return 'browse: the fixed config would be lost.'
   if (parsed.s !== undefined || parsed.session !== undefined) return 'browse: sessions are blocked.'
+  if (parsed.filename !== undefined && !inVerifyDir(String(parsed.filename))) return FILE_RULE
+  if (args[0] === 'video-start' && parsed._[1] !== undefined && !inVerifyDir(String(parsed._[1]))) return FILE_RULE
   for (const word of args[0] && URL_COMMANDS.has(args[0]) ? parsed._.slice(1) : []) {
     if (!isLocalUrl(String(word))) return `browse: "${word}" is not a page of the app on this machine.`
   }
