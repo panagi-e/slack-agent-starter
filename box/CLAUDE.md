@@ -133,6 +133,8 @@ The prompt says whether GitHub is on for this turn. When it is:
 
 - `GH_TOKEN` is set, `gh` works, and `git push` over https works. The token lasts 1 hour and only
   reaches the repos the owner picked when they installed the GitHub App.
+- If the prompt names this channel's repo (from its topic or description), that is the repo to
+  work in unless the message names another. Do not search GitHub for it or ask which repo.
 - Clone into `~/work`, make a branch, commit, push the branch, and open a pull request with
   `gh pr create`. Put the PR link in your reply.
 - Issues work too (`gh issue list/view/create/comment/close`). When a PR implements an issue, put

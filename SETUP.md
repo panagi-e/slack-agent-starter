@@ -183,9 +183,11 @@ Then the human opens `https://<UI_HOST>/ui/` in a browser, signs in, and sees th
   it will be back, and the thread gets a new turn at that time with no message from anyone.
 - **Answering without an @mention (watched channels).** Everywhere else a new thread starts only
   with an @mention. A watched channel gets an answer to every new top-level message. Tell the human
-  plainly: the channel's topic or description does nothing; nothing in the code reads them. Watching
-  is a row in the D1 table `channel_settings`, and there are two ways to set it:
-  - The web UI's **Channels** page (step 7). This is the normal way.
+  plainly: the channel's topic or description does not turn watching on (it only names the
+  channel's repo, below). Watching is a row in the D1 table `channel_settings`, or a name prefix:
+  - `WATCH_CHANNEL_PREFIXES` (for example `proj-`) in the vars of the deploy config: every channel
+    whose name starts with one is watched, no row needed. Deploy after changing it.
+  - The web UI's **Channels** page (step 7). This is the normal way for one channel.
   - Without the web UI, only a direct database write. It touches the live database, so the human
     runs it or tells you to, with the channel's id (`C…`, from the channel's details in Slack).
     Invite the bot to the channel first (it only hears channels it is in), and run the command from
@@ -197,9 +199,10 @@ Then the human opens `https://<UI_HOST>/ui/` in a browser, signs in, and sees th
        ON CONFLICT (channel) DO UPDATE SET watched = 1, updated_at = excluded.updated_at"
     ```
 
-  Then a new message in that channel without an @mention gets an answer. A rule that treats channels
-  by name prefix (for example `#proj-`) as watched is proposed in an open pull request (#13) and is
-  not in `main`; until it merges, naming a channel that way changes nothing.
+  Then a new message in that channel without an @mention gets an answer.
+- **A channel's repo.** A topic (else description) that is just `owner/repo`, or holds
+  `repo: owner/repo` or a github.com link, names the channel's repo, so requests need not name it.
+  It counts only if the repo is one the GitHub App is installed on.
 - If nothing happens, see "When something goes wrong" in the README.
 
 ## 9. Finish

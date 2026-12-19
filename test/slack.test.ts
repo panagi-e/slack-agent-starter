@@ -125,6 +125,18 @@ test('the thread is ✅ only when nothing is left open, like a followed PR', asy
   for (const e of ['question', 'x', 'octagonal_sign']) assert.equal(threadStatusEmoji(e, true), e)
 })
 
+test("the prompt names the channel and its repo from the topic, and says nothing in a DM", () => {
+  const prompt = buildPrompt({
+    messages: [{ ts: '2', user: 'U1', text: 'fix the login' }],
+    history: [],
+    githubEnabled: true,
+    channel: { name: 'proj-x', topic: 'panagi-e/x' },
+  })
+  assert.match(prompt, /This thread is in #proj-x\./)
+  assert.match(prompt, /This channel's repo is panagi-e\/x/)
+  assert.doesNotMatch(buildPrompt({ messages: [], history: [], githubEnabled: true }), /channel's repo|This thread is in/)
+})
+
 test('a rate-limited reaction is tried again, so a 👀 is not left next to a ✅', async (t) => {
   const { react, REACTION_RETRY_MS } = await import('../src/slack.ts')
   REACTION_RETRY_MS.default = 0
