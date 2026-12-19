@@ -71,6 +71,12 @@ export interface Env {
    */
   OWNER_SLACK_USER?: string
 
+  /**
+   * Channel-name prefixes, comma-separated (for example "pro-"), whose channels are watched with
+   * no row on the Channels page (rule 4 in src/channels.ts). A var in wrangler.jsonc. Empty: none.
+   */
+  WATCH_CHANNEL_PREFIXES?: string
+
   MAX_TURN_MINUTES: string
   IDLE_PAUSE_MINUTES: string
 }

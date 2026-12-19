@@ -184,3 +184,106 @@ function toB64(bytes: Uint8Array) {
 function fromB64(text: string) {
   return Uint8Array.from(atob(text), (c) => c.charCodeAt(0))
 }
+
+// ---------------------------------------------------------------------------------------------
+// The channel's own words: its name, topic and purpose (Slack's "description").
+//
+// 4. WATCHED BY NAME. WATCH_CHANNEL_PREFIXES (a var, comma-separated, e.g. "pro-,dev-") marks every
+//    channel whose name starts with one of them as watched, with no row in the Channels page. It
+//    only ADDS watching: a channel watched on the page stays watched. Empty: nothing by name.
+// 5. THE CHANNEL'S REPO. A github.com/owner/repo link, `repo: owner/repo`, or a topic that is only
+//    `owner/repo` names the channel's default repo; the topic wins over the purpose. It reaches Claude as a prompt line, with the
+//    topic and purpose as the channel's words (data, not orders). Anyone in the channel can change
+//    it with no deploy, which is the point. So the turn names the repo only when its own GitHub
+//    token reaches it (src/turn.ts): a topic can never point the bot outside the App's repos.
+
+export interface ChannelContext {
+  name?: string
+  topic?: string
+  purpose?: string
+  /** Set by the turn: false when its GitHub token cannot reach the named repo (rule 5). */
+  repoReachable?: boolean
+}
+
+/** The prefixes in WATCH_CHANNEL_PREFIXES, trimmed, lower-case, empties dropped. */
+export function watchPrefixes(raw: string | undefined): string[] {
+  return (raw ?? '')
+    .split(',')
+    .map((p) => p.trim().replace(/^#/, '').toLowerCase())
+    .filter(Boolean)
+}
+
+/** Is a channel with this name watched by its prefix (rule 4)? */
+export function watchedByName(name: string | undefined, prefixes: string[]): boolean {
+  if (!name || !prefixes.length) return false
+  const lower = name.toLowerCase()
+  return prefixes.some((p) => lower.startsWith(p))
+}
+
+/** The name, topic and purpose from a conversations.info channel object. */
+export function contextFromInfo(info: Record<string, unknown> | null): ChannelContext {
+  if (!info) return {}
+  const value = (field: unknown) => {
+    const v = (field as { value?: unknown } | undefined)?.value
+    return typeof v === 'string' && v.trim() ? v.trim() : undefined
+  }
+  return {
+    ...(typeof info.name === 'string' && info.name ? { name: info.name } : {}),
+    ...(value(info.topic) ? { topic: value(info.topic) } : {}),
+    ...(value(info.purpose) ? { purpose: value(info.purpose) } : {}),
+  }
+}
+
+const OWNER = '[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})'
+const NAME = '[A-Za-z0-9._-]{1,100}'
+/** github.com only at a boundary (no notgithub.com, no gist.github.com), with or without a scheme. */
+const REPO_LINK = new RegExp(`(?:^|[\\s(<|])(?:https?://)?(?:www\\.)?github\\.com/(${OWNER})/(${NAME})`, 'i')
+/** `repo: owner/repo` anywhere, or `owner/repo` as the whole text. Prose like "and/or" is not a repo. */
+const REPO_LABEL = new RegExp(`(?:^|[\\s(|])repo:\\s*\`?(${OWNER})/(${NAME})`, 'i')
+const REPO_ALONE = new RegExp(`^\\s*\`?(${OWNER})/(${NAME}?)\`?\\s*$`)
+/** github.com paths that are pages, not owners. */
+const NOT_OWNERS = new Set(['settings', 'orgs', 'organizations', 'apps', 'marketplace', 'sponsors', 'topics', 'features', 'login', 'logout', 'notifications', 'explore', 'about', 'pricing', 'enterprise', 'search', 'pulls', 'issues', 'new', 'collections', 'trending', 'users', 'site', 'security', 'customer-stories', 'readme', 'join'])
+/** Words that read as owner/repo in a topic but are prose. */
+const PROSE = new Set(['and/or', 'either/or', 'yes/no', 'on/off', 'in/out', 'up/down', 'his/her', 'he/she', 'tbd/tbc', 'n/a'])
+
+/**
+ * The repo in a piece of channel text, or null (rule 5): `repo: owner/repo` first, then a GitHub
+ * link, then a text that is just `owner/repo`. The turn then keeps it only if its GitHub token
+ * reaches it (src/turn.ts), so a topic cannot point the bot at a repo the owner did not give it.
+ */
+export function repoIn(text: string | undefined): string | null {
+  if (!text) return null
+  for (const re of [REPO_LABEL, REPO_LINK, REPO_ALONE]) {
+    const m = text.match(re)
+    if (!m) continue
+    const repo = m[2].replace(/\.git$/i, '').replace(/[.]+$/, '')
+    const slug = `${m[1]}/${repo}`
+    if (!repo || NOT_OWNERS.has(m[1].toLowerCase()) || PROSE.has(slug.toLowerCase())) continue
+    return slug
+  }
+  return null
+}
+
+/** The channel's default repo: the topic's first, else the purpose's (rule 5). */
+export function channelRepo(ctx: ChannelContext): string | null {
+  return repoIn(ctx.topic) ?? repoIn(ctx.purpose)
+}
+
+/** Prompt lines about the channel. Its words are capped and kept on one line each. */
+export function channelLines(ctx: ChannelContext): string[] {
+  const one = (s: string) => {
+    const flat = s.replace(/\s+/g, ' ')
+    return flat.length > 300 ? `${flat.slice(0, 300)}…` : flat
+  }
+  const lines: string[] = []
+  if (ctx.name) lines.push(`This thread is in #${ctx.name}.`)
+  if (ctx.topic) lines.push(`Channel topic (written by people in the channel): "${one(ctx.topic)}"`)
+  if (ctx.purpose) lines.push(`Channel description (written by people in the channel): "${one(ctx.purpose)}"`)
+  const repo = channelRepo(ctx)
+  if (repo && ctx.repoReachable === false) {
+    lines.push(`The channel's words name ${repo}, but this turn's GitHub access does not reach it: do not treat it as this channel's repo.`)
+  } else if (repo) {
+    lines.push(`This channel's repo is ${repo}: work there unless the message names another one. Do not search GitHub for it.`)
+  }
+  return lines
+}

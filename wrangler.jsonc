@@ -70,6 +70,10 @@
     "WORKER_URL": "",
     // The owner's Slack user id (U…: profile > ⋮ > Copy member ID). Only their yes in a thread lets
     // the bot merge a pull request (box/CLAUDE.md). Empty: the bot never merges.
-    "OWNER_SLACK_USER": ""
+    "OWNER_SLACK_USER": "",
+    // Channels whose name starts with one of these (comma-separated, e.g. "pro-,dev-") are watched:
+    // the bot answers every new root message there, no @mention needed. The bot must be in the
+    // channel. Empty: only channels marked watched on the Channels page.
+    "WATCH_CHANNEL_PREFIXES": ""
   }
 }

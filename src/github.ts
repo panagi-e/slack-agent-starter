@@ -261,3 +261,17 @@ export async function pullsForCommit(env: Env, repo: string, sha: string, fetchI
     .map((p) => Number(p.number))
     .filter((n) => Number.isSafeInteger(n) && n > 0)
 }
+
+/**
+ * Can this token see the repo? The turn token is scoped to the App's repos minus the memory repo,
+ * so this is how a channel topic's repo is checked (rule 5 in src/channels.ts). Any failure is "no".
+ */
+export async function repoReachable(token: string, repo: string, fetchImpl: typeof fetch = fetch): Promise<boolean> {
+  if (!parseRepo(repo)) return false
+  try {
+    const res = await fetchImpl(`https://api.github.com/repos/${repo}`, { headers: githubHeaders(token) })
+    return res.ok
+  } catch {
+    return false
+  }
+}
