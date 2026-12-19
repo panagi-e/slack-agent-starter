@@ -2,7 +2,7 @@
 // what a user can, and the PreToolUse hook keeps it from going round `browse`.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -38,6 +38,21 @@ test('browse: the command comes first, so a flag cannot hide the real one (CoS r
   for (const bad of [['click', 'e1', '-s', 'eval'], ['click', 'e1', '--session', 'x'], ['open', 'http://localhost:1', '--'], ['click', '-x', 'e1']]) {
     assert.match(refusal(bad), /blocked/, bad.join(' '))
   }
+})
+
+test('browse: a symlink inside ~/work/verify does not count as inside, and every video file name is checked', () => {
+  const dir = '/home/user/work/verify'
+  if (!existsSync('/home/user')) return // paths are fixed to the sandbox's home
+  mkdirSync(dir, { recursive: true })
+  const link = join(dir, `escape-${process.pid}`)
+  try {
+    symlinkSync('/tmp', link)
+    assert.match(refusal(['screenshot', `--filename=${link}/a.png`]), /inside/)
+    assert.equal(refusal(['screenshot', `--filename=${dir}/new-folder/a.png`]), null)
+  } finally {
+    rmSync(link, { force: true })
+  }
+  assert.match(refusal(['video-start', `${dir}/a.webm`, '/home/user/.claude/settings.json']), /inside/)
 })
 
 test('browse: no --no-… flags, and files only inside ~/work/verify (CoS re-review of #21)', () => {
@@ -135,7 +150,12 @@ test('the hook blocks playwright cli and robot-like browse, and lets the rest th
 test('the hook stays fast on long multi-line commands (CoS re-review of #21)', () => {
   const env = Array.from({ length: 4000 }, (_, i) => `KEY_${i}=value_${i}_abcdefgh`).join('\n')
   for (const input of [`cat > .env <<EOF\n${env}\nEOF`, '\nA=1 '.repeat(20000), 'A=1\n'.repeat(25000), 'env A=1 \n'.repeat(12000),
-    'sudo \n'.repeat(20000), 'npx -y \n'.repeat(12000), 'NODE_OPTIONS="' + 'a\n'.repeat(50000), 'browse "' + 'a\n'.repeat(50000)]) {
+    'sudo \n'.repeat(20000), 'npx -y \n'.repeat(12000),
+    // One line, many separators (CoS: 100 KB of `x;` took 15 s, `A=1|` over 13 min).
+    'x;'.repeat(50000), 'A=1;'.repeat(25000), 'A=1|'.repeat(25000), 'A=1&'.repeat(25000), 'x|'.repeat(50000), '(x'.repeat(50000),
+    '`x'.repeat(50000), '$(x'.repeat(33000), 'env -x;'.repeat(14000), 'npx -y;'.repeat(14000), 'a/b;'.repeat(25000),
+    'playwright@x;'.repeat(7500), 'NODE_OPTIONS=a;'.repeat(7000), 'NODE_OPTIONS="a";'.repeat(6000),
+    '{"k":"v","a":[1,2,3]};'.repeat(4500), 'sudo A=1 env -i B=2 x;'.repeat(4500), 'NODE_OPTIONS="' + 'a\n'.repeat(50000), 'browse "' + 'a\n'.repeat(50000)]) {
     const t = performance.now()
     check(input)
     const ms = performance.now() - t

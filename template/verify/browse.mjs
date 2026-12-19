@@ -13,7 +13,7 @@
 import { spawnSync } from 'node:child_process'
 import { realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { isAbsolute, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 /** What a person can do in a browser, plus looking (snapshot, find, console) and recording. */
@@ -36,9 +36,27 @@ const BLOCKED_FLAGS = /^--(no-)|^--(config|init-script|init-page|extension|cdp|p
  * outputDir. Anywhere else, a file name could overwrite ~/.claude/settings.json or the app's code. */
 export const VERIFY_DIR = '/home/user/work/verify'
 
-/** True for an absolute path inside VERIFY_DIR. */
+/** True for an absolute path inside VERIFY_DIR, after following symlinks in the part that exists
+ * (a link in ~/work/verify to ~/.claude must not count as inside). */
 export function inVerifyDir(file) {
-  return typeof file === 'string' && isAbsolute(file) && resolve(file).startsWith(VERIFY_DIR + '/')
+  if (typeof file !== 'string' || !isAbsolute(file)) return false
+  return real(resolve(file)).startsWith(real(VERIFY_DIR) + '/')
+}
+
+/** The path with symlinks resolved in its longest existing parent; the rest is kept as written. */
+function real(path) {
+  let head = path
+  let tail = ''
+  while (true) {
+    try {
+      return join(realpathSync(head), tail)
+    } catch {
+      const up = dirname(head)
+      if (up === head) return path
+      tail = join(basename(head), tail)
+      head = up
+    }
+  }
 }
 
 // Fixed paths, and no settings from the environment: PLAYWRIGHT_MCP_INIT_SCRIPT, NODE_OPTIONS and the
@@ -100,8 +118,7 @@ export function refusal(args, { paths = true } = {}) {
   }
   if (!paths) return null
   if (cmd === 'video-start') {
-    const file = args.slice(1).find((a) => !a.startsWith('-'))
-    if (file !== undefined && !inVerifyDir(file)) return FILE_RULE
+    for (const file of args.slice(1).filter((a) => !a.startsWith('-'))) if (!inVerifyDir(file)) return FILE_RULE
   }
   if (URL_COMMANDS.has(cmd)) {
     // Every other word must be a local URL: a flag's separate value could otherwise carry one along.
@@ -131,7 +148,7 @@ export function parserDisagrees(args, parse = loadParser()) {
   if (args[0] === 'open' && parsed.config !== CONFIG) return 'browse: the fixed config would be lost.'
   if (parsed.s !== undefined || parsed.session !== undefined) return 'browse: sessions are blocked.'
   if (parsed.filename !== undefined && !inVerifyDir(String(parsed.filename))) return FILE_RULE
-  if (args[0] === 'video-start' && parsed._[1] !== undefined && !inVerifyDir(String(parsed._[1]))) return FILE_RULE
+  if (args[0] === 'video-start' && parsed._.slice(1).some((f) => !inVerifyDir(String(f)))) return FILE_RULE
   for (const word of args[0] && URL_COMMANDS.has(args[0]) ? parsed._.slice(1) : []) {
     if (!isLocalUrl(String(word))) return `browse: "${word}" is not a page of the app on this machine.`
   }

@@ -18,17 +18,20 @@ import { refusal } from './browse.mjs'
 // command through. Every pattern here stays on one line, and is tested for speed.
 const SP = '[ \\t]'
 const BT = '`'
-const ASSIGN = String.raw`(?:\w+=\S*${SP}+)*`
+// One word inside one command: stops at the separators START restarts on, so a long one-liner
+// (`x;x;x;…`, minified JSON) is not re-read to its end from every separator.
+const W = String.raw`[^\s;&|()${BT}]`
+const ASSIGN = String.raw`(?:\w+=${W}*${SP}+)*`
 const START = String.raw`(?:^|[;&|(\n${BT}]|\$\()${SP}*(?:sudo${SP}+)?`
 // Also after env/command/time/exec/nohup, shell keywords and `{`, with npx flags or a version.
-const PREFIX = String.raw`(?:(?:env|command|time|exec|nohup|if|then|else|do|while|until|\{|!)${SP}+(?:-\S+${SP}+)*${ASSIGN})*`
+const PREFIX = String.raw`(?:(?:env|command|time|exec|nohup|if|then|else|do|while|until|\{|!)${SP}+(?:-${W}+${SP}+)*${ASSIGN})*`
 const DIRECT = new RegExp(START + ASSIGN + PREFIX +
-  String.raw`(?:npx${SP}+(?:-\S+${SP}+)*)?["']?(?:\S*\/)?(?:playwright-cli|playwright(?:@\S+)?["']?${SP}+cli)(?=\s|$|["'])`, 'm')
-const BROWSE = new RegExp(START + ASSIGN + String.raw`(?:\S*\/)?browse((?:${SP}+(?:"[^"\n]*"|'[^'\n]*'|[^\s;&|)${BT}]+))*)`, 'gm')
+  String.raw`(?:npx${SP}+(?:-${W}+${SP}+)*)?["']?(?:${W}*\/)?(?:playwright-cli|playwright(?:@${W}+)?["']?${SP}+cli)(?=\s|$|["'])`, 'm')
+const BROWSE = new RegExp(START + ASSIGN + String.raw`(?:${W}*\/)?browse((?:${SP}+(?:"[^"\n]*"|'[^'\n]*'|[^\s;&|)${BT}]+))*)`, 'gm')
 
 // NODE_OPTIONS and friends would run code inside browse itself, before it can drop them.
-const LOADER_ENV = new RegExp(START + String.raw`(?:env${SP}+(?:-\S+${SP}+)*)?` + ASSIGN +
-  String.raw`(?:NODE_OPTIONS|NODE_PATH|LD_PRELOAD|LD_LIBRARY_PATH)=(?:"[^"\n]*"|'[^'\n]*'|[^\s"'])*${SP}+${ASSIGN}(?:\S*\/)?browse(?=\s|$)`, 'm')
+const LOADER_ENV = new RegExp(START + String.raw`(?:env${SP}+(?:-${W}+${SP}+)*)?` + ASSIGN +
+  String.raw`(?:NODE_OPTIONS|NODE_PATH|LD_PRELOAD|LD_LIBRARY_PATH)=(?:"[^"\n]*"|'[^'\n]*'|[^\s"';&|])*${SP}+${ASSIGN}(?:${W}*\/)?browse(?=\s|$)`, 'm')
 
 /** Null to allow the command, otherwise the reason to block it. */
 export function check(command) {
