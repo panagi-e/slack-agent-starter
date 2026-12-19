@@ -299,6 +299,29 @@ gets a token for the memory repo; see [Memory](#memory).
 | `box/inbox.mjs`, `box/inbox-hook.mjs` | Runs inside the sandbox: follow-ups sent mid-turn, and the hook that hands them to Claude |
 | `box/CLAUDE.md` | The instructions Claude reads in the sandbox. Edit this to change the bot's behavior. |
 | `template/Dockerfile` | The sandbox image. Run `npm run template:build` after you change it. |
+| `scripts/sync-skills.mjs` | Copies your skills (listed in `skills.local.json`) into the image, so the bot has them in `~/.claude/skills`. See [Give the bot your skills](#give-the-bot-your-skills) |
+
+## Give the bot your skills
+
+The bot can have the same skills as your own Claude Code (`~/.claude/skills`). List them in
+`skills.local.json` at the repo root (copy `skills.example.json`). Each entry is a skill folder with
+a `SKILL.md`: `{ "repo": "owner/name", "path": "folder" }` is cloned with your own git login, so
+private repos work, and `{ "dir": "~/.claude/skills/x" }` is a folder on your machine. Then rebuild
+the image: `npm run template:build` (or `npm run setup`). It copies them into `template/skills/`
+and the image puts them in `~/.claude/skills`. Both the list and the copies are git-ignored, so a
+private skill never lands in this repo. Claude picks a skill by its description, so you add no line
+to `box/CLAUDE.md`. To check: ask the bot in a new thread which skills it has.
+
+Know what that means before you list a private skill. It is not in git, but it **is uploaded to
+your sandbox provider** (E2B or Impello) as part of the image. It **steers every thread** in every
+channel the bot is in. And **anyone who can message the bot can ask it to print the skill**. So put
+no secrets, tokens or anything you would not show those people in a skill. For a skill that sits
+at a repo's root, add `"name": "my-skill"`; otherwise the name comes from the folder. Symlinks are
+refused and `.env*` files are left out.
+
+The image also has Playwright (pinned) and a headless Chromium, which browser skills (screenshots,
+recordings, mock-ups) need. They add about 570 MB to the image. Delete that block in
+`template/Dockerfile` if your bot never uses a browser.
 
 ## Pick the model
 

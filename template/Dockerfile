@@ -26,3 +26,19 @@ RUN (id -u user >/dev/null 2>&1 || useradd -m -s /bin/bash user) \
  && chown -R user:user /home/user
 
 WORKDIR /home/user
+
+# A headless Chromium for browser work (screenshots, recordings, before/after mock-ups, checking a
+# page). Playwright sits in ~/.cache/visualise, where the visualise skill looks for it; the browser
+# in Playwright's default cache for `user`. Pinned so builds repeat; bump it on purpose.
+# Size, measured on bookworm with 1.66.1: system libraries ~255 MB, Playwright ~19 MB, the headless
+# shell ~292 MB plus ffmpeg ~5 MB (for recordings), so about 570 MB. `--only-shell` skips the full
+# Chromium (another ~426 MB), which plain `chromium.launch()` does not use.
+# Delete this block if your bot never needs a browser.
+RUN npm install --prefix /home/user/.cache/visualise playwright@1.66.1 \
+ && /home/user/.cache/visualise/node_modules/.bin/playwright install-deps chromium \
+ && rm -rf /var/lib/apt/lists/* \
+ && chown -R user:user /home/user/.cache \
+ && su user -c '/home/user/.cache/visualise/node_modules/.bin/playwright install --only-shell chromium'
+
+# Your skills, copied in by `npm run skills:sync` (run by template:build) from skills.local.json.
+COPY --chown=user:user skills /home/user/.claude/skills

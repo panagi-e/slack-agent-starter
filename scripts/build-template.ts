@@ -3,9 +3,12 @@
 //   SANDBOX_PROVIDER=e2b     SANDBOX_API_KEY=e2b_... npm run template:build
 //   SANDBOX_PROVIDER=impello SANDBOX_API_KEY=imp_... npm run template:build
 //
-// `npm run setup` runs this for you. Run it again only when you change the Dockerfile.
+// `npm run setup` runs this for you. Run it again when you change the Dockerfile or your skills
+// (skills.local.json, see scripts/sync-skills.mjs).
 
 import { readFileSync } from 'node:fs'
+// @ts-expect-error: plain .mjs script without types
+import { syncSkills } from './sync-skills.mjs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -30,6 +33,15 @@ const conn = provider === 'e2b' ? { apiKey } : { apiKey, domain: 'sandbox.impell
 
 // The context must be given explicitly: the SDK's default is the CALLING script's folder.
 const context = join(dirname(fileURLToPath(import.meta.url)), '..', 'template')
+
+// Your skills go into the image (template/skills -> ~/.claude/skills). A bad source stops the build.
+console.log('Skills for the image:')
+try {
+  syncSkills({ config: join(context, '..', 'skills.local.json'), out: join(context, 'skills') })
+} catch (e) {
+  console.error(`Skills: ${(e as Error).message}`)
+  process.exit(1)
+}
 
 console.log(`Building template "${name}" on ${provider}. The first build takes a few minutes.`)
 // The Dockerfile's text, not its path: a path is resolved against the process's folder, not the context.

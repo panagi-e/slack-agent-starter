@@ -8,3 +8,7 @@ slack-manifest.local.json
 .env.setup
 # Your live wrangler config (real D1 id, MEMORY_REPO, WORKER_URL). Deploy with --config wrangler.local.jsonc.
 wrangler.local.jsonc
+
+# Your skills for the sandbox image (scripts/sync-skills.mjs). Kept out of git so private skills stay private.
+skills.local.json
+template/skills/
