@@ -433,7 +433,10 @@ that opened it:
   wakes the thread. The bot posts a short :telescope: line and starts a turn: Claude reads what
   happened, looks with `gh`, and pushes a fix to the PR's branch or answers in the thread. Comments
   from bots never wake it, its own included.
-- **Merged or closed** posts a note and stops following the PR.
+- **Merged or closed** posts a note and stops following the PR. If the webhook misses it (the App
+  is not subscribed to *Pull request* events, or a delivery failed), the Cron Trigger asks GitHub
+  about followed PRs every 15 minutes and ends those that are merged or closed, so the thread's 🟡
+  turns to ✅.
 - **Events are batched.** The bot waits a minute after the first event, so a CI run that fails five
   checks wakes it once.
 - **At most 3 wakes per PR per day** (UTC). After that the bot posts "stopped auto-fixing, @mention

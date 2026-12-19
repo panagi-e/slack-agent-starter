@@ -246,21 +246,37 @@ export async function appBotLogin(env: Env, fetchImpl: typeof fetch = fetch): Pr
   return botLoginCache
 }
 
-/** One PR, or null when GitHub has none (or the App cannot see the repo). */
+/**
+ * One PR, or null when GitHub has none: the PR does not exist (404), or the repo is not in the
+ * App's installation (GitHub refuses the scoped token with 422 "…repository that does not exist or
+ * is not accessible to the parent installation"). Any other token error throws, such as a wrong
+ * installation id or key (404/401) or a missing permission (422 "permissions requested are not
+ * granted"): a broken App setup must never look like "no such PR".
+ */
 export async function getPull(env: Env, repo: string, number: number, fetchImpl: typeof fetch = fetch): Promise<Record<string, any> | null> {
   const token = await mintInstallationToken(env, fetchImpl, { permissions: READ_PULLS_PERMISSIONS, repositories: [repo.split('/')[1]] }).catch(
     (err) => {
-      // GitHub refuses a token for a repo the App is not installed on: that is "no such PR" to us.
-      if (/\b422\b|\b404\b/.test((err as Error).message)) return null
+      if (isRepoNotInstalled(err)) return null
       throw err
     },
   )
   if (!token) return null
-  const res = await fetchImpl(`https://api.github.com/repos/${repo}/pulls/${number}`, { headers: githubHeaders(token) })
+  const res = await fetchImpl(`https://api.github.com/repos/${repo}/pulls/${number}`, {
+    headers: githubHeaders(token),
+    signal: AbortSignal.timeout(GITHUB_TIMEOUT_MS),
+  })
   if (res.status === 404) return null
   if (!res.ok) throw new Error(`github pull: ${res.status} ${await res.text()}`)
   return (await res.json()) as Record<string, any>
 }
+
+/** GitHub's 422 for a scoped token naming a repo the installation cannot reach (and only that). */
+export function isRepoNotInstalled(err: unknown) {
+  return err instanceof GithubTokenError && err.status === 422 && /not accessible to the parent installation|repositor(y|ies) that do(es)? not exist/i.test(err.message)
+}
+
+/** How long a GitHub API call may take before it is given up (the cron sweep must not hang). */
+export const GITHUB_TIMEOUT_MS = 10_000
 
 /** The numbers of the open PRs in `repo` whose head is commit `sha`. */
 export async function pullsForCommit(env: Env, repo: string, sha: string, fetchImpl: typeof fetch = fetch): Promise<number[]> {

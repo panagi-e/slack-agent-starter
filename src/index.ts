@@ -11,7 +11,7 @@ import { pullMemory, pushMemory } from './memory-store.ts'
 import { parseModelCommand } from './models.ts'
 import { appBotLogin, getPull, parseRepo } from './github.ts'
 import { checkFollowAction, followRefusal, prName } from './pr-follow.ts'
-import { githubWebhook, sweepPrFollows } from './pr-follow-fire.ts'
+import { githubWebhook, reconcileDue, reconcileFollows, sweepPrFollows } from './pr-follow-fire.ts'
 import { lastTurn } from './board.ts'
 import { followPr, threadHasActiveFollow, unfollowPr } from './pr-follow-store.ts'
 import { sweepRoutines } from './routine-fire.ts'
@@ -102,9 +102,16 @@ export default {
     }
   },
 
-  async scheduled(_controller: ScheduledController, env: Env) {
+  async scheduled(controller: ScheduledController, env: Env) {
     // Each sweep catches its own errors, so one never stops the other.
-    await Promise.allSettled([sweepRoutines(env), sweepPrFollows(env), sweepWakes(env)])
+    // Every RECONCILE_EVERY_MIN minutes, also catch merged/closed PRs the webhook missed.
+    const reconcile = reconcileDue(controller.scheduledTime) ? [reconcileFollows(env)] : []
+    const names = ['routines', 'pr-follows', 'wakes', 'reconcile']
+    const results = await Promise.allSettled([sweepRoutines(env), sweepPrFollows(env), sweepWakes(env), ...reconcile])
+    // allSettled keeps one failure from stopping the rest, but it must not hide it.
+    results.forEach((r, i) => {
+      if (r.status === 'rejected') console.error(`scheduled: ${names[i]} sweep failed:`, r.reason)
+    })
   },
 } satisfies ExportedHandler<Env, TurnJob>
 
