@@ -14,7 +14,9 @@ import { refusal } from './browse.mjs'
 // Only where a command starts (line start, after ; & | ( or $( or a backtick, after sudo or VAR=x),
 // so prose that mentions browse in a heredoc or a commit message is left alone.
 const START = String.raw`(?:^|[;&|(\n` + '`' + String.raw`]|\$\()\s*(?:sudo\s+)?(?:\w+=\S*\s+)*`
-const DIRECT = new RegExp(START + String.raw`(?:npx\s+(?:-y\s+)?)?(?:\S*\/)?(?:playwright-cli|playwright\s+cli)(?=\s|$)`, 'm')
+// Also after env/command/time/exec/nohup, shell keywords and `{`, with npx flags or a version.
+const PREFIX = String.raw`(?:(?:env|command|time|exec|nohup|if|then|else|do|while|until|\{|!)\s+(?:-\S+\s+)*(?:\w+=\S*\s+)*)*`
+const DIRECT = new RegExp(START + PREFIX + String.raw`(?:npx\s+(?:-\S+\s+)*)?["']?(?:\S*\/)?(?:playwright-cli|playwright(?:@\S+)?["']?\s+cli)(?=\s|$|["'])`, 'm')
 const BROWSE = new RegExp(START + String.raw`(?:\S*\/)?browse((?:[ \t]+(?:"[^"]*"|'[^']*'|[^\s;&|)` + '`' + String.raw`]+))*)`, 'gm')
 
 /** Null to allow the command, otherwise the reason to block it. */

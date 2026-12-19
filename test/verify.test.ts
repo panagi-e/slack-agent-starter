@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 // @ts-expect-error: plain .mjs script without types
-import { refusal, cliArgs, CONFIG } from '../template/verify/browse.mjs'
+import { refusal, cliArgs, childEnv, CONFIG } from '../template/verify/browse.mjs'
 // @ts-expect-error: plain .mjs script without types
 import { check } from '../template/verify/block-robot-browser.mjs'
 
@@ -25,8 +25,22 @@ test('browse allows what a user does and refuses what a robot does', () => {
   }
   assert.match(refusal(['open', '--config=evil.json']), /--config is blocked/)
   assert.match(refusal(['open', '--init-script', 'x.js']), /blocked/)
+  for (const url of ['javascript:document.body.innerHTML=1', 'JavaScript:1', 'data:text/html,<script>1</script>', 'file:///etc/passwd', 'about:blank', 'chrome://settings']) {
+    assert.match(refusal(['goto', url]), /only http and https/, url)
+    assert.match(refusal(['open', url]), /only http and https/, url)
+    assert.match(refusal(['tab-new', url]), /only http and https/, url)
+  }
+  for (const url of ['http://localhost:3000', 'https://example.com', 'localhost:3000', 'localhost:3000/a', 'example.com']) {
+    assert.equal(refusal(['goto', url]), null, url)
+  }
   assert.equal(refusal([]), null)
   assert.equal(refusal(['--help']), null)
+})
+
+test('browse drops environment settings that could slip code into the browser', () => {
+  const env = childEnv({ PATH: '/bin', HOME: '/h', PLAYWRIGHT_MCP_INIT_SCRIPT: '/tmp/x.js', PLAYWRIGHT_MCP_CDP_ENDPOINT: 'ws://x',
+    BROWSE_CONFIG: '/tmp/c.json', NODE_OPTIONS: '--require /tmp/x.js', LD_PRELOAD: '/tmp/x.so' })
+  assert.deepEqual(env, { PATH: '/bin', HOME: '/h', NO_UPDATE_NOTIFIER: '1' })
 })
 
 test('browse open always uses the fixed config', () => {
@@ -38,7 +52,9 @@ test('the hook blocks playwright cli and robot-like browse, and lets the rest th
   for (const bad of ['playwright cli eval 1', 'npx playwright cli open x', 'playwright-cli click e1',
     '/home/user/.cache/visualise/node_modules/.bin/playwright cli run-code x', 'cd app && playwright cli snapshot',
     'browse eval "document.body.innerHTML=1"', 'browse eval 1 2>&1 | head', 'x=$(browse eval 1)', 'FOO=1 browse route "*"',
-    'sudo playwright cli eval 1', 'cd a\nbrowse eval 1', '/usr/local/bin/browse eval 1', 'browse click e1 && browse route "**/api"',
+    'sudo playwright cli eval 1', 'env playwright cli eval 1', 'command playwright cli eval 1', 'time playwright cli snapshot',
+    'npx --yes playwright cli eval 1', 'npx playwright@1.66.1 cli eval 1', '"playwright" cli eval 1', 'if true; then playwright cli eval 1; fi',
+    '{ playwright cli eval 1; }', 'env FOO=1 playwright-cli eval 1', 'cd a\nbrowse eval 1', '/usr/local/bin/browse eval 1', 'browse click e1 && browse route "**/api"',
     "browse open --config=/tmp/c.json http://x"]) {
     assert.ok(check(bad), bad)
   }
@@ -66,6 +82,7 @@ test('the image installs the skill, browse and the hook where settings.json poin
   assert.match(dockerfile, /verify\/SKILL\.md \/home\/user\/\.claude\/skills\/verify-and-record\/SKILL\.md/)
   assert.match(dockerfile, /verify\/settings\.json \/home\/user\/\.claude\/settings\.json/)
   assert.match(dockerfile, /ln -s \/usr\/local\/share\/browse\/browse\.mjs \/usr\/local\/bin\/browse/)
+  assert.equal(JSON.parse(readFileSync(join(VERIFY, 'cli.config.json'), 'utf8')).outputDir, '/home/user/work/verify')
   const settings = JSON.parse(readFileSync(join(VERIFY, 'settings.json'), 'utf8'))
   assert.equal(settings.hooks.PreToolUse[0].matcher, 'Bash')
   assert.equal(settings.hooks.PreToolUse[0].hooks[0].command, 'node /usr/local/share/browse/block-robot-browser.mjs')

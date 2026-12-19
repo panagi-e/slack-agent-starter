@@ -20,10 +20,13 @@ or unit test is not enough for something on screen.
 
 ## 2. Check it as a user, with `browse`
 
-`browse` is the Playwright CLI limited to what a person can do. A hook blocks `playwright cli`
-and any `browse` command a user could not do (running JavaScript on the page, mocking the
-network, editing cookies or storage). Do not look for a way round it: if the check truly needs
-that, stop and say so.
+`browse` is the Playwright CLI limited to what a person can do: no running JavaScript on the page
+(`eval`, `run-code`, `javascript:` URLs), no mocking the network, no editing cookies or storage,
+and no Playwright settings from the environment. A hook stops `playwright cli` being called
+directly. These are guardrails, not a cage: do not look for a way round them. If the check truly
+needs more, stop and say so.
+
+Screenshots, videos and page snapshots go to `~/work/verify`, never into the app's repo.
 
 Hand the clicking to a sub-agent (Agent tool, `haiku` model) that did not build the change: give
 it the URL, the steps a user takes and what they should see, and tell it to use only `browse`.

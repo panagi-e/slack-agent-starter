@@ -29,8 +29,23 @@ export const ALLOWED = new Set([
 /** Flags that could slip code or a different browser setup in. */
 const BLOCKED_FLAGS = /^--(config|init-script|init-page|extension|cdp|profile|user-data-dir|storage-state)\b/
 
-export const PLAYWRIGHT = process.env.BROWSE_PLAYWRIGHT || '/home/user/.cache/visualise/node_modules/.bin/playwright'
-export const CONFIG = process.env.BROWSE_CONFIG || '/usr/local/share/browse/cli.config.json'
+// Fixed paths, and no settings from the environment: PLAYWRIGHT_MCP_INIT_SCRIPT, NODE_OPTIONS and the
+// like would slip code into the page or the browser.
+export const PLAYWRIGHT = '/home/user/.cache/visualise/node_modules/.bin/playwright'
+export const CONFIG = '/usr/local/share/browse/cli.config.json'
+const UNSAFE_ENV = /^(PLAYWRIGHT|BROWSE|NODE_OPTIONS$|NODE_PATH$|LD_PRELOAD$|DEBUG$)/
+
+/** The environment for Playwright: this one, without anything that could change the browser. */
+export function childEnv(env) {
+  const out = Object.fromEntries(Object.entries(env).filter(([k]) => !UNSAFE_ENV.test(k)))
+  return { ...out, NO_UPDATE_NOTIFIER: '1' }
+}
+
+/** Commands that take a URL. Only web pages: javascript:, data: and file: URLs run or load code. */
+const URL_COMMANDS = new Set(['open', 'goto', 'tab-new'])
+const SCHEME = /^([a-z][a-z0-9+.-]*):/i
+const HOST_PORT = /^[a-z0-9.-]+:\d+(\/|$)/i // localhost:3000, which has no scheme
+const CODE_SCHEMES = new Set(['javascript', 'data', 'file', 'vbscript', 'blob', 'about', 'chrome', 'view-source'])
 
 export const USAGE = `usage: browse COMMAND [args]. Commands: ${[...ALLOWED].join(', ')}`
 
@@ -47,6 +62,12 @@ export function refusal(args) {
   }
   const flag = args.find((a) => BLOCKED_FLAGS.test(a))
   if (flag) return `browse: ${flag.split('=')[0]} is blocked; the browser setup is fixed.`
+  if (URL_COMMANDS.has(cmd)) {
+    const url = args.slice(args.indexOf(cmd) + 1).find((a) => !a.startsWith('-'))
+    const scheme = url?.match(SCHEME)?.[1].toLowerCase()
+    const web = !scheme || scheme === 'http' || scheme === 'https' || (HOST_PORT.test(url) && !CODE_SCHEMES.has(scheme))
+    if (!web) return `browse: only http and https pages; "${scheme}:" URLs are blocked.`
+  }
   return null
 }
 
@@ -70,7 +91,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
   }
   const r = spawnSync(PLAYWRIGHT, cliArgs(args), {
     stdio: 'inherit',
-    env: { ...process.env, NO_UPDATE_NOTIFIER: '1', BROWSE_WRAPPER: '1' },
+    env: childEnv(process.env),
   })
   process.exit(r.status ?? 1)
 }
