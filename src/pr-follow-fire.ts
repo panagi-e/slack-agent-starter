@@ -2,7 +2,7 @@ import { channelSettings } from './channel-store.ts'
 import type { Env } from './env.ts'
 import { getPull, pullsForCommit } from './github.ts'
 import { closedNote, planWake, readGithubEvent, stopNote, verifyGithubSignature, wakeNote, wakePrompt } from './pr-follow.ts'
-import { activeNumbers, addEvent, claimBatch, dueWakes, endFollow, followsToCheck, pendingLines, releaseBatch, threadHasActiveFollow, type FollowRow } from './pr-follow-store.ts'
+import { activeNumbers, addEvent, claimBatch, dueWakes, endFollow, followsToCheck, pendingLines, releaseBatch, reopenFollow, threadHasActiveFollow, type FollowRow } from './pr-follow-store.ts'
 import type { PrRef } from './pr-follow.ts'
 import { DONE_EMOJI, OPEN_EMOJI } from './reactions.ts'
 import { postMessage, react, slackApi } from './slack.ts'
@@ -22,23 +22,36 @@ async function closeThreadIfDone(env: Env, row: FollowRow) {
   if ((await pendingWakes(env, thread)).length > 0) return
   const { running } = await threadStub(env, row.channel, row.thread_ts).liveView()
   if (running) return
-  await slackApi(env, 'reactions.remove', { channel: row.channel, timestamp: row.thread_ts, name: OPEN_EMOJI })
+  try {
+    await slackApi(env, 'reactions.remove', { channel: row.channel, timestamp: row.thread_ts, name: OPEN_EMOJI })
+  } catch (err) {
+    // No 🟡 there: the thread shows ❓, ❌ or 🛑 (or ✅ already). Expected, so quiet.
+    if (/no_reaction/.test((err as Error).message)) return
+    throw err
+  }
   await react(env, row.channel, row.thread_ts, DONE_EMOJI)
 }
 
 /**
  * A followed PR was merged or closed: ends the follow, posts the note in its thread, and turns the
- * thread's 🟡 into ✅ when nothing else is open. Shared by the webhook and the reconcile sweep; the
- * conditional UPDATE in endFollow means only one of them ever posts the note.
+ * thread's 🟡 into ✅ when nothing else is open. Shared by the webhook and the reconcile sweep.
+ * The conditional UPDATE in endFollow is the claim, so only one of them posts the note. If the
+ * post fails, the follow is reopened (reopenFollow) and the next reconcile tries again: a note is
+ * never lost, and the follow never ends without one.
  */
 async function endClosedFollow(env: Env, ref: PrRef, line: string) {
   const row = await endFollow(env, ref)
   if (!row) return false
-  await postMessage(env, { channel: row.channel, thread_ts: row.thread_ts, text: closedNote(row, line) }).catch((err) =>
-    console.error(`pr ${row.repo}#${row.number}: could not post the closed note:`, err),
-  )
-  console.log(`pr ${row.repo}#${row.number}: ${line}, no longer followed`)
-  await closeThreadIfDone(env, row).catch((err) => console.warn(`pr ${row.repo}#${row.number}: could not update the thread status:`, err.message))
+  const name = `pr ${row.repo}#${row.number}`
+  try {
+    await postMessage(env, { channel: row.channel, thread_ts: row.thread_ts, text: closedNote(row, line) })
+  } catch (err) {
+    console.error(`${name}: could not post the closed note, follow kept for the next reconcile:`, err)
+    await reopenFollow(env, row).catch((e) => console.error(`${name}: could not reopen the follow:`, e))
+    return false
+  }
+  console.log(`${name}: ${line}, no longer followed`)
+  await closeThreadIfDone(env, row).catch((err) => console.warn(`${name}: could not update the thread status:`, err.message))
   return true
 }
 
@@ -75,7 +88,12 @@ export async function reconcileFollows(env: Env, now = Date.now(), pull: typeof 
     const name = `pr ${row.repo}#${row.number}`
     try {
       const pr = await pull(env, row.repo, row.number)
-      if (pr?.state !== 'closed') continue
+      if (!pr) {
+        // Not found, or the repo left the App's installation: say so, never guess "closed".
+        console.warn(`${name}: GitHub shows no such PR (deleted, or repo not in the App's installation); still followed`)
+        continue
+      }
+      if (pr.state !== 'closed') continue
       const line = pr.merged === true || pr.merged_at ? 'merged (seen on GitHub)' : 'closed (seen on GitHub)'
       if (await endClosedFollow(env, row, line)) ended++
     } catch (err) {

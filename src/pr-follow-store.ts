@@ -170,6 +170,25 @@ export async function endFollow(env: DbEnv, ref: PrRef, now = Date.now()): Promi
   return changed ? row : null
 }
 
+/**
+ * Undoes endFollow when the closed note could not be posted, so the reconcile sweep tries again.
+ * Only the row endFollow ended (same thread, still 'ended'): a re-follow since then is left alone.
+ */
+export async function reopenFollow(env: DbEnv, row: FollowRow, now = Date.now()) {
+  return (
+    (await dbChanges(
+      env,
+      `UPDATE pr_follows SET status = 'active', updated_at = ?
+       WHERE repo = ? AND number = ? AND status = 'ended' AND channel = ? AND thread_ts = ?`,
+      now,
+      row.repo,
+      row.number,
+      row.channel,
+      row.thread_ts,
+    )) > 0
+  )
+}
+
 /** Batches that have waited long enough (rule 5). */
 export async function dueWakes(env: DbEnv, now: number) {
   return dbAll<FollowRow>(
