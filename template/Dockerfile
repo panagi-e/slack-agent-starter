@@ -40,17 +40,27 @@ RUN npm install --prefix /home/user/.cache/visualise playwright@1.66.1 \
  && chown -R user:user /home/user/.cache \
  && su user -c '/home/user/.cache/visualise/node_modules/.bin/playwright install --only-shell chromium'
 
-# Postgres 17 with pgvector, so the bot can run an app's real database while it checks a change.
-# From the PostgreSQL apt repo (Debian's own has no pgvector). Not started at boot: the bot runs
-# `sudo pg_ctlcluster 17 main start`. `user` is a superuser with its own database, so a plain
-# `psql` works. Delete this block if your bot never needs a database.
-RUN curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc -o /etc/apt/keyrings/pgdg.asc \
+# Postgres 17 with pgvector, so the bot can run an app's real database while it checks a change
+# (course lessons 047 and 133). From the PostgreSQL apt repo, as Debian's own has no pgvector; its
+# signing key is checked against the fingerprint the PostgreSQL project publishes. Postgres 17 is
+# pinned; the minor version and pgvector are not, as that repo keeps only the newest build of each.
+# Size, measured on bookworm with 17.12 and pgvector 1.0.0: about 245 MB.
+# The cluster is UTF-8 (C.UTF-8) and does not start on its own (start.conf "manual"): the bot runs
+# `sudo pg_ctlcluster 17 main start`. It listens on localhost only. `user` is a superuser with its
+# own database: `psql` works with no password, and apps use postgresql://user:user@localhost:5432/user.
+# Delete this block if your bot never needs a database.
+RUN export LANG=C.UTF-8 GNUPGHOME="$(mktemp -d)" \
+ && curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc -o /tmp/pgdg.asc \
+ && test "$(gpg --with-colons --show-keys /tmp/pgdg.asc | awk -F: '/^fpr/ {print $10; exit}')" = B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8 \
+ && mv /tmp/pgdg.asc /etc/apt/keyrings/pgdg.asc && rm -rf "$GNUPGHOME" \
  && echo "deb [signed-by=/etc/apt/keyrings/pgdg.asc] https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main" > /etc/apt/sources.list.d/pgdg.list \
  && apt-get update && apt-get install -y --no-install-recommends postgresql-17 postgresql-17-pgvector \
  && rm -rf /var/lib/apt/lists/* \
  && pg_ctlcluster 17 main start \
  && su postgres -c 'createuser -s user && createdb -O user user' \
- && pg_ctlcluster 17 main stop
+ && su user -c "psql -qc \"alter role current_user password 'user'\"" \
+ && pg_ctlcluster 17 main stop \
+ && echo manual > /etc/postgresql/17/main/start.conf
 
 # Your skills, copied in by `npm run skills:sync` (run by template:build) from skills.local.json.
 COPY --chown=user:user skills /home/user/.claude/skills

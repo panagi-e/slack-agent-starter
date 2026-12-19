@@ -316,8 +316,10 @@ The image also has Playwright (pinned) and a headless Chromium, which browser sk
 recordings, mock-ups) need. They add about 570 MB to the image. Delete that block in
 `template/Dockerfile` if your bot never uses a browser.
 
-It also has Postgres 17 with pgvector, stopped until the bot runs `sudo pg_ctlcluster 17 main start`,
-so it can check a change against a real database. Delete that block too if you never need one.
+It also has Postgres 17 with pgvector (about 245 MB), so the bot can check a change against a real
+database. It does not start on its own: the bot runs `sudo pg_ctlcluster 17 main start`. It listens
+on localhost only; `psql` needs no password, and apps use `postgresql://user:user@localhost:5432/user`.
+Delete that block too if you never need one.
 
 ## Pick the model
 
