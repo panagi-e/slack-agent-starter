@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { createPublicKey, generateKeyPairSync, verify } from 'node:crypto'
 import { test } from 'node:test'
-import { appJwt, CI_PERMISSIONS, githubMissing, mintInstallationToken, mintTurnToken, parseRepo, PR_PERMISSIONS, TOKEN_PERMISSIONS, WORKFLOW_PERMISSIONS, withoutRepo } from '../src/github.ts'
+import { appJwt, CI_PERMISSIONS, getPull, githubMissing, mintInstallationToken, mintTurnToken, parseRepo, PR_PERMISSIONS, TOKEN_PERMISSIONS, WORKFLOW_PERMISSIONS, withoutRepo } from '../src/github.ts'
 import { wakePrompt } from '../src/pr-follow.ts'
 
 // GitHub hands out PKCS#1 keys; the code must accept that format as-is.
@@ -222,4 +222,28 @@ test('no turn token when the App is installed on the memory repo alone', async (
       : Response.json({ token: 'ghs_x' })) as unknown as typeof fetch
   const env = { GITHUB_APP_ID: '1', GITHUB_APP_PRIVATE_KEY: privateKey, GITHUB_INSTALLATION_ID: '7', MEMORY_REPO: 'me/bot-memory' } as never
   assert.equal(await mintTurnToken(env, fakeFetch), null)
+})
+
+test('getPull: null only for a missing PR or a repo outside the installation; a broken App setup throws', async () => {
+  const env = { GITHUB_APP_ID: '1', GITHUB_APP_PRIVATE_KEY: privateKey, GITHUB_INSTALLATION_ID: '7' } as never
+  const signals: unknown[] = []
+  const world = (token: Response, pull: Response = Response.json({ state: 'open' })) =>
+    (async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/access_tokens')) return token.clone()
+      if (url.includes('/pulls/')) {
+        signals.push(init?.signal)
+        return pull.clone()
+      }
+      return new Response('unexpected', { status: 500 })
+    }) as typeof fetch
+  const ok = Response.json({ token: 'ghs_1' })
+  assert.deepEqual(await getPull(env, 'me/app', 4, world(ok)), { state: 'open' })
+  assert.ok(signals[0] instanceof AbortSignal, 'the PR fetch has a timeout')
+  assert.equal(await getPull(env, 'me/app', 4, world(ok, new Response('{}', { status: 404 }))), null, 'no such PR')
+  const notInstalled = new Response('{"message":"There is at least one repository that does not exist or is not accessible to the parent installation."}', { status: 422 })
+  assert.equal(await getPull(env, 'me/other', 4, world(notInstalled)), null, 'repo not in the installation')
+  const noPermission = new Response('{"message":"The permissions requested are not granted to this installation."}', { status: 422 })
+  await assert.rejects(getPull(env, 'me/app', 4, world(noPermission)), /422/, 'a missing permission is a setup error')
+  await assert.rejects(getPull(env, 'me/app', 4, world(new Response('{"message":"Not Found"}', { status: 404 }))), /404/, 'a wrong installation id is a setup error')
+  await assert.rejects(getPull(env, 'me/app', 4, world(new Response('{"message":"Bad credentials"}', { status: 401 }))), /401/)
 })

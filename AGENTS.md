@@ -71,7 +71,10 @@ paste a secret into the chat; secrets go in `.env.setup`.
   the bot's own PRs and only for itself; never the memory repo. Events from bots never wake a thread.
   The webhook only batches lines in D1 (one conditional `UPDATE`); the every-minute sweep wakes the
   thread through its Durable Object like a mention, at most 3 wakes per PR per UTC day, then posts
-  one "stopped auto-fixing" note. Merged or closed posts a note and ends the follow. GitHub's text
+  one "stopped auto-fixing" note. Merged or closed posts a note and ends the follow. The webhook
+  can miss a close, so every 15 minutes (planned `scheduledTime`) `reconcileFollows` asks GitHub about
+  up to 25 followed PRs, least recently checked first (`checked_at`), and ends merged/closed ones the same way. A
+  null PR is never treated as closed. 🟡 becomes ✅ only when no other follow, no pending wake and no running turn is left. GitHub's text
   is escaped and fenced as data in the prompt (rule 7); keep it that way.
 - Code channels (`src/code-channels.ts` rules, `src/code-channel-door.ts` the Slack side,
   `box/tools.mjs code-channel`) are a Slack BETA. The action set is closed (create, post, view,
