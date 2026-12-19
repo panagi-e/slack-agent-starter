@@ -472,6 +472,8 @@ export function onAlarm(data: ThreadData, opts: Clock & { maxTurnMs: number; idl
     data.lastActivityAt = opts.now
     // A lost turn answered nothing, so its follow-ups run next (rule 7).
     data.pending.unshift(...(inbox ?? []))
+    // It counts as failed, so the board and the status repair (src/status-repair.ts) say ❌, not the turn before.
+    data.last = { at: opts.now, outcome: 'failed', reply: 'The run stopped without a reply.' }
     return { action: 'stale', lostTurnId, lostStatusTs, next: takePending(data, opts) }
   }
   if (data.pausing) return { action: 'none' }

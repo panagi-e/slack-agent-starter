@@ -43,6 +43,8 @@ const FORM_METHODS = new Set([
   'agents.conversations.archive',
   'agents.sessions.setStatus',
   'conversations.replies',
+  'reactions.get',
+  'auth.test',
   'conversations.history',
   'users.info',
   'files.info',
@@ -64,7 +66,12 @@ export async function slackApi(env: Env, method: string, args: Record<string, un
       : JSON.stringify(args),
   })
   const json = (await res.json()) as { ok: boolean; error?: string; [key: string]: unknown }
-  if (!json.ok) throw new Error(`slack ${method}: ${json.error ?? res.status}`)
+  if (!json.ok) {
+    const err = new Error(`slack ${method}: ${json.error ?? res.status}`) as Error & { retryAfter?: number }
+    const wait = Number(res.headers.get('retry-after'))
+    if (Number.isFinite(wait) && wait > 0) err.retryAfter = wait
+    throw err
+  }
   return json
 }
 
@@ -104,12 +111,67 @@ export function splitMessage(text: string, max = CHUNK_CHARS): string[] {
   return chunks
 }
 
-/** Reactions are a status light, never worth failing a turn over. */
+/**
+ * Reactions are a status light, never worth failing a turn over. A rate-limited call is tried
+ * again once: a swallowed `ratelimited` on a remove is how a 👀 got left next to a ✅.
+ */
 export async function react(env: Env, channel: string, ts: string, add: string | null, remove: string | null = null) {
   const calls: Promise<unknown>[] = []
-  if (remove) calls.push(slackApi(env, 'reactions.remove', { channel, timestamp: ts, name: remove }))
-  if (add) calls.push(slackApi(env, 'reactions.add', { channel, timestamp: ts, name: add }))
+  if (remove) calls.push(reactionCall(env, 'reactions.remove', { channel, timestamp: ts, name: remove }))
+  if (add) calls.push(reactionCall(env, 'reactions.add', { channel, timestamp: ts, name: add }))
   await Promise.allSettled(calls)
+}
+
+/** How long a rate-limited call waits before its one retry: Slack's Retry-After, capped. */
+export const REACTION_RETRY_MS = { default: 1500, max: 3000 }
+
+export function retryWaitMs(retryAfterSeconds: number | undefined): number {
+  const asked = retryAfterSeconds ? retryAfterSeconds * 1000 : REACTION_RETRY_MS.default
+  return Math.min(asked, REACTION_RETRY_MS.max)
+}
+
+/** A Slack call tried once more after a `ratelimited` answer. */
+export async function reactionCall(env: Env, method: string, args: Record<string, unknown>) {
+  try {
+    return await slackApi(env, method, args)
+  } catch (err) {
+    if (!/ratelimited/.test((err as Error).message)) throw err
+    await new Promise((r) => setTimeout(r, retryWaitMs((err as { retryAfter?: number }).retryAfter)))
+    return slackApi(env, method, args)
+  }
+}
+
+/**
+ * One reaction change that says whether it took. Already there (on add) or already gone (on
+ * remove) counts as done; anything else Slack refused is a failure, never counted as fixed.
+ */
+export async function reactOk(env: Env, channel: string, ts: string, method: 'reactions.add' | 'reactions.remove', name: string): Promise<boolean> {
+  try {
+    await reactionCall(env, method, { channel, timestamp: ts, name })
+    return true
+  } catch (err) {
+    return /already_reacted|no_reaction/.test((err as Error).message)
+  }
+}
+
+// Only the resolved id is kept: a Worker must not await another request's pending promise.
+let botUser = ''
+/** The bot's own Slack user id (auth.test), asked once per isolate. */
+export async function botUserId(env: Env): Promise<string> {
+  if (!botUser) {
+    const id = String((await slackApi(env, 'auth.test', {})).user_id ?? '')
+    // Without it, every reaction would look like someone else's and repair would add a second status.
+    if (!id) throw new Error('slack auth.test: no bot user id')
+    botUser = id
+  }
+  return botUser
+}
+
+/** The reactions the bot itself has on a message (reactions.get), by emoji name. */
+export async function ownReactions(env: Env, channel: string, ts: string): Promise<string[]> {
+  const [me, r] = await Promise.all([botUserId(env), reactionCall(env, 'reactions.get', { channel, timestamp: ts, full: true })])
+  const reactions = ((r.message as { reactions?: { name: string; users?: string[] }[] } | undefined)?.reactions ?? [])
+  return reactions.filter((x) => x.users?.includes(me)).map((x) => x.name)
 }
 
 // Slack's largest page, and how many we walk before settling for what we have.

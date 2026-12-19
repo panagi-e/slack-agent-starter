@@ -2,7 +2,8 @@
 // what a user can, and the PreToolUse hook keeps it from going round `browse`.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -134,7 +135,12 @@ test('the hook blocks playwright cli and robot-like browse, and lets the rest th
     'sudo playwright cli eval 1', 'env playwright cli eval 1', 'command playwright cli eval 1', 'time playwright cli snapshot',
     'npx --yes playwright cli eval 1', 'npx playwright@1.66.1 cli eval 1', '"playwright" cli eval 1', 'if true; then playwright cli eval 1; fi',
     '{ playwright cli eval 1; }', 'env FOO=1 playwright-cli eval 1', 'NODE_OPTIONS="--require x.js" browse open http://x',
-    'LD_PRELOAD=/tmp/x.so browse snapshot', 'env NODE_OPTIONS=--require=x browse click e1', 'A=1 NODE_PATH=/x /usr/local/bin/browse snapshot', 'cd a\nbrowse eval 1', '/usr/local/bin/browse eval 1', 'browse click e1 && browse route "**/api"',
+    'LD_PRELOAD=/tmp/x.so browse snapshot', 'NODE_OPTIONS=$(</tmp/o) browse click e1', 'NODE_OPTIONS="a b" browse click e1',
+    'env -i LD_PRELOAD=/tmp/x.so browse snapshot', 'NODE_OPTIONS=`cat </tmp/o` browse click e1',
+    // CoS check of #22: forms the separate backtick check missed.
+    'NODE_OPTIONS=`cat</tmp/o`"" browse snapshot', "NODE_OPTIONS=`cat</tmp/o`'' browse snapshot", 'NODE_OPTIONS=`cat</tmp/o`x browse snapshot',
+    'NODE_OPTIONS=x`cat</tmp/o` browse snapshot', 'NODE_OPTIONS=""`cat</tmp/o` browse snapshot', 'NODE_OPTIONS=--require=`cat x` browse snapshot',
+    'NODE_OPTIONS=a NODE_OPTIONS=b browse snapshot', 'A=1 NODE_OPTIONS=a B=2 browse snapshot', 'x; NODE_OPTIONS=`cat x` A=1 browse snapshot', 'env NODE_OPTIONS=--require=x browse click e1', 'A=1 NODE_PATH=/x /usr/local/bin/browse snapshot', 'cd a\nbrowse eval 1', '/usr/local/bin/browse eval 1', 'browse click e1 && browse route "**/api"',
     "browse open --config=/tmp/c.json http://x"]) {
     assert.ok(check(bad), bad)
   }
@@ -155,7 +161,13 @@ test('the hook stays fast on long multi-line commands (CoS re-review of #21)', (
     'x;'.repeat(50000), 'A=1;'.repeat(25000), 'A=1|'.repeat(25000), 'A=1&'.repeat(25000), 'x|'.repeat(50000), '(x'.repeat(50000),
     '`x'.repeat(50000), '$(x'.repeat(33000), 'env -x;'.repeat(14000), 'npx -y;'.repeat(14000), 'a/b;'.repeat(25000),
     'playwright@x;'.repeat(7500), 'NODE_OPTIONS=a;'.repeat(7000), 'NODE_OPTIONS="a";'.repeat(6000),
-    '{"k":"v","a":[1,2,3]};'.repeat(4500), 'sudo A=1 env -i B=2 x;'.repeat(4500), 'NODE_OPTIONS="' + 'a\n'.repeat(50000), 'browse "' + 'a\n'.repeat(50000)]) {
+    '{"k":"v","a":[1,2,3]};'.repeat(4500),
+    // CoS check at 2fe00a3: LOADER_ENV's value class still took ( ) and backticks.
+    '(NODE_OPTIONS='.repeat(15000), '$(NODE_OPTIONS='.repeat(14000), '`NODE_OPTIONS='.repeat(15000), ')NODE_OPTIONS='.repeat(15000),
+    'NODE_OPTIONS=$(a)'.repeat(12000), 'NODE_OPTIONS=`a'.repeat(13000), 'NODE_OPTIONS=a'.repeat(15000), 'NODE_OPTIONS=`a` '.repeat(12000),
+    'NODE_OPTIONS=x`a`'.repeat(12000), ' NODE_OPTIONS=``'.repeat(12000),
+    // CoS check of #22: loader words with spaces between (in main since #21).
+    'NODE_OPTIONS=a '.repeat(30000), 'LD_PRELOAD=a '.repeat(30000), 'A=1 NODE_OPTIONS=a '.repeat(20000), 'NODE_OPTIONS=a\t'.repeat(30000), 'sudo A=1 env -i B=2 x;'.repeat(4500), 'NODE_OPTIONS="' + 'a\n'.repeat(50000), 'browse "' + 'a\n'.repeat(50000)]) {
     const t = performance.now()
     check(input)
     const ms = performance.now() - t
@@ -187,6 +199,19 @@ test('the hook script blocks with exit 2 and a reason, and allows with exit 0', 
   assert.equal(run({ tool_name: 'Bash', tool_input: { command: 'browse click e1' } }).status, 0)
   assert.equal(run({ tool_name: 'Read', tool_input: { file_path: 'playwright cli' } }).status, 0)
   assert.equal(spawnSync(process.execPath, [join(VERIFY, 'block-robot-browser.mjs')], { input: 'not json' }).status, 0)
+})
+
+test('browse starts Node without loader variables, so NODE_OPTIONS cannot run code in it', () => {
+  const browse = join(VERIFY, 'browse.mjs')
+  assert.match(readFileSync(browse, 'utf8').split('\n')[0], /^#!\/usr\/bin\/env -S -u NODE_OPTIONS -u NODE_PATH -u LD_PRELOAD -u LD_LIBRARY_PATH node$/)
+  if (process.platform !== 'linux') return // GNU env's -S/-u; the image is Debian
+  const dir = mkdtempSync(join(tmpdir(), 'browse-env-'))
+  const marker = join(dir, 'ran')
+  writeFileSync(join(dir, 'inject.cjs'), `require('fs').writeFileSync(${JSON.stringify(marker)}, '1')`)
+  const r = spawnSync(browse, ['--help'], { encoding: 'utf8', env: { ...process.env, NODE_OPTIONS: `--require ${join(dir, 'inject.cjs')}` } })
+  assert.equal(r.status, 0, r.stderr)
+  assert.match(r.stdout, /usage: browse/)
+  assert.ok(!existsSync(marker), 'NODE_OPTIONS ran code inside browse')
 })
 
 test('the image installs the skill, browse and the hook where settings.json points', () => {
