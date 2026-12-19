@@ -105,9 +105,11 @@ What to tell the human about the permissions, in plain words:
   for it too (`src/github.ts`, `WORKFLOW_PERMISSIONS`), so the bot can push a branch that changes
   `.github/workflows/*`. A workflow pushed to any branch can run at once with that repo's Actions
   secrets, and protecting `main` does not stop it. Without it, the bot posts the workflow file in
-  the thread for them to add. Let them choose; do not choose for them.
+  the thread for them to add. Let them choose; do not choose for them. If they grant it, tell them
+  to keep secrets in environments with required reviewers and a deployment-branch rule, not as plain
+  repository secrets (README "GitHub App" step 3).
 - **What the bot still cannot do**, whatever they tick: read or set Actions secrets or variables
-  (the turn token never asks for those permissions, so GitHub answers 403), and create, rename or
+  through the API (the turn token never asks for those permissions, so GitHub answers 403), and create, rename or
   delete repos (no admin rights). For new projects it uses spare, empty repos the human made in
   advance (see "You cannot create, rename or delete repos" in `box/CLAUDE.md`).
 - **Changing permissions later**: after they edit the App, they must accept the new permissions on
@@ -185,7 +187,9 @@ Then the human opens `https://<UI_HOST>/ui/` in a browser, signs in, and sees th
   is a row in the D1 table `channel_settings`, and there are two ways to set it:
   - The web UI's **Channels** page (step 7). This is the normal way.
   - Without the web UI, only a direct database write. It touches the live database, so the human
-    runs it or tells you to, with the channel's id (`C…`, from the channel's details in Slack):
+    runs it or tells you to, with the channel's id (`C…`, from the channel's details in Slack).
+    Invite the bot to the channel first (it only hears channels it is in), and run the command from
+    the folder setup ran in, so wrangler finds the database:
 
     ```bash
     npx wrangler d1 execute slack-agent --remote --command \
@@ -215,7 +219,7 @@ Then the human opens `https://<UI_HOST>/ui/` in a browser, signs in, and sees th
 There are two kinds of change, and they go live in different ways. Tell the human which kind each
 change is before it merges.
 
-**Worker changes** (`src/`, `box/`, `ui/`, `migrations/`): with deploy on merge turned on, merging
+**Worker changes** (`src/`, `box/`, `ui/`, `migrations/`, `wrangler.jsonc`): with deploy on merge turned on, merging
 to `main` is the deploy. `.github/workflows/deploy.yml` runs typecheck and tests, applies the D1
 migrations, runs `wrangler deploy`, then checks the Worker answers. `box/` files ship inside the
 Worker and are written into the sandbox on every turn, so they reach threads already running.
@@ -226,8 +230,9 @@ variables > Actions > **Variables** tab), not a secret and not a variable on the
 environment. The workflow checks `vars.DEPLOY_ENABLED` before the job enters that environment, so
 an environment variable is never seen and the deploy silently does nothing. The Cloudflare token and
 account id are the opposite: secrets on the `production` environment. Once it is on, every merge to
-`main` that changes deployed code is a production deploy, so treat such pull requests as live
-changes.
+`main` runs a production deploy, docs included (the workflow has no path filter). Only changes to
+`src/`, `box/`, `ui/`, `migrations/` or `wrangler.jsonc` change the live bot, so treat those pull
+requests as live changes.
 
 **Image changes** (`template/`, which holds the Dockerfile, the headless browser, Postgres and the
 `verify-and-record` files, plus your skills in `skills.local.json`): deploy on merge does **not**
@@ -245,17 +250,21 @@ change first without touching the live image, build it under another name:
 `slack-agent` (`SANDBOX_TEMPLATE` in `wrangler.jsonc`), so a test build changes nothing live. Then
 build again without it. One build picks up every image change merged so far, so several can wait
 for one build. Only new threads get the new image: a thread that already has a sandbox resumes the
-one it had.
+one it had, and moves to the new image only if its sandbox is gone.
 
 **Running setup again.** Setup always deploys the Worker from the local folder, applies migrations
 and stores the secrets from `.env.setup` again, whatever flags you give. So:
 
 - For a new or changed setting or secret, run `npm run setup -- --file .env.setup --skip-template`
   from an up-to-date `main`. Running it from another branch deploys that branch's code.
+- With deploy on merge on, each merge refills `D1_DATABASE_ID`, `MEMORY_REPO`, `WORKER_URL`,
+  `UI_HOST`, `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` from the GitHub repository variables
+  (`scripts/live-config.mjs`). A value changed only through setup is undone at the next merge, so
+  update the matching Actions variable too. Secrets are fine: `wrangler deploy` keeps them.
 - For new migrations or code, you do not need setup at all when deploy on merge is on: the merge
   deploy applies them.
-- Leave out `--skip-template` only when the image changed, and then `npm run template:build` alone
-  does the same job.
+- When the image changed, run `npm run template:build` on its own (above). After the first run you
+  never need setup without `--skip-template`.
 
 ## 11. Working with a coordinator agent (optional)
 
@@ -270,5 +279,7 @@ watches every Slack thread and pull request and brings the human only decisions.
   example `cos`), the request, and a link back to the Slack thread. Nothing in this repo reads the
   label: it is a convention between the two agents. Write it into the bot's instructions
   (`box/CLAUDE.md`, a Worker change) or a channel memory note, and into the coordinator's own
-  instructions. The coordinator answers in the thread (with an @mention unless the channel is
-  watched), which starts the bot's next turn.
+  instructions. The coordinator answers in the thread, which starts the bot's next turn. Once a
+  thread belongs to the bot, every reply in it reaches the bot, with or without an @mention
+  (`src/thread.ts` rule 3). The bot ignores messages from bots (`src/index.ts`), so the coordinator
+  must post as a person, with a Slack user token, not a bot token.
