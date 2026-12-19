@@ -171,6 +171,8 @@ test('only a real github.com link counts, a repo: label wins, and pages or prose
   assert.equal(repoIn('and/or'), null)
   assert.equal(repoIn('github.com/a/b'), 'a/b')
   assert.equal(repoIn('Docs: https://github.com/x/docs | repo: a/b'), 'a/b')
+  assert.equal(repoIn('<http://notgithub.com/a/b|github.com/x/y>'), null)
+  assert.equal(repoIn('<https://github.com/a/b|github.com/a/b>'), 'a/b')
 })
 
 test('a named repo the turn cannot reach is said so, not used', () => {

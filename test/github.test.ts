@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { createPublicKey, generateKeyPairSync, verify } from 'node:crypto'
 import { test } from 'node:test'
-import { appJwt, CI_PERMISSIONS, githubMissing, mintInstallationToken, mintTurnToken, parseRepo, PR_PERMISSIONS, TOKEN_PERMISSIONS, withoutRepo } from '../src/github.ts'
+import { appJwt, CI_PERMISSIONS, githubMissing, mintInstallationToken, mintTurnToken, parseRepo, PR_PERMISSIONS, TOKEN_PERMISSIONS, WORKFLOW_PERMISSIONS, withoutRepo } from '../src/github.ts'
 import { wakePrompt } from '../src/pr-follow.ts'
 
 // GitHub hands out PKCS#1 keys; the code must accept that format as-is.
@@ -78,11 +78,12 @@ test('an App without the CI read permissions still gets a PR-only turn token', a
   const warn = console.warn
   console.warn = () => {}
   try {
-    assert.equal(await mintTurnToken(env, fakeFetch), 'ghs_4')
+    assert.equal(await mintTurnToken(env, fakeFetch), 'ghs_5')
   } finally {
     console.warn = warn
   }
   assert.deepEqual(minted.slice(1), [
+    { permissions: WORKFLOW_PERMISSIONS, repository_ids: [10] },
     { permissions: TOKEN_PERMISSIONS, repository_ids: [10] },
     { permissions: CI_PERMISSIONS, repository_ids: [10] },
     { permissions: PR_PERMISSIONS, repository_ids: [10] },
@@ -106,15 +107,50 @@ test('an App with CI reading but not Issues keeps CI reading', async () => {
   const warn = console.warn
   console.warn = (m: string) => void warnings.push(m)
   try {
+    assert.equal(await mintTurnToken(env, fakeFetch), 'ghs_4')
+  } finally {
+    console.warn = warn
+  }
+  assert.deepEqual(minted.slice(1), [
+    { permissions: WORKFLOW_PERMISSIONS, repository_ids: [10] },
+    { permissions: TOKEN_PERMISSIONS, repository_ids: [10] },
+    { permissions: CI_PERMISSIONS, repository_ids: [10] },
+  ])
+  assert.equal(warnings.length, 1)
+  assert.match(warnings[0], /Issues \(Read and write\)/)
+  assert.doesNotMatch(warnings[0], /Workflows/)
+})
+
+test('an App that grants Workflows gets a turn token that can push workflow changes', () => {
+  assert.deepEqual(WORKFLOW_PERMISSIONS, { ...TOKEN_PERMISSIONS, workflows: 'write' })
+})
+
+test('an App without Workflows gets the usual turn token and no warning', async () => {
+  const minted: Array<Record<string, unknown>> = []
+  const warnings: string[] = []
+  const fakeFetch = (async (url: string, init?: RequestInit) => {
+    if (url.endsWith('/access_tokens')) {
+      const body = JSON.parse(init!.body as string)
+      minted.push(body)
+      if (body.permissions?.workflows) return new Response('{"message":"The permissions requested are not granted to this installation."}', { status: 422 })
+      return Response.json({ token: `ghs_${minted.length}` })
+    }
+    if (url.includes('/installation/repositories')) return Response.json({ repositories: [{ id: 10, full_name: 'me/app' }] })
+    throw new Error(url)
+  }) as typeof fetch
+  const env = { GITHUB_APP_ID: '1', GITHUB_APP_PRIVATE_KEY: privateKey, GITHUB_INSTALLATION_ID: '7', MEMORY_REPO: 'me/bot-memory' } as never
+  const warn = console.warn
+  console.warn = (m: string) => void warnings.push(m)
+  try {
     assert.equal(await mintTurnToken(env, fakeFetch), 'ghs_3')
   } finally {
     console.warn = warn
   }
   assert.deepEqual(minted.slice(1), [
+    { permissions: WORKFLOW_PERMISSIONS, repository_ids: [10] },
     { permissions: TOKEN_PERMISSIONS, repository_ids: [10] },
-    { permissions: CI_PERMISSIONS, repository_ids: [10] },
   ])
-  assert.match(warnings[0], /Issues \(Read and write\)/)
+  assert.deepEqual(warnings, [])
 })
 
 test('a turn token failure that is not a permissions refusal is not retried', async () => {
@@ -176,7 +212,7 @@ test('the turn token reaches every installed repo except the memory repo', async
   const env = { GITHUB_APP_ID: '1', GITHUB_APP_PRIVATE_KEY: privateKey, GITHUB_INSTALLATION_ID: '7', MEMORY_REPO: 'me/bot-memory' } as never
   assert.equal(await mintTurnToken(env, fakeFetch), 'ghs_2')
   // The listing token can only read metadata; the turn's token names the other repos by id.
-  assert.deepEqual(minted, [{ permissions: { metadata: 'read' } }, { permissions: TOKEN_PERMISSIONS, repository_ids: [10] }])
+  assert.deepEqual(minted, [{ permissions: { metadata: 'read' } }, { permissions: WORKFLOW_PERMISSIONS, repository_ids: [10] }])
 })
 
 test('no turn token when the App is installed on the memory repo alone', async () => {
@@ -188,13 +224,31 @@ test('no turn token when the App is installed on the memory repo alone', async (
   assert.equal(await mintTurnToken(env, fakeFetch), null)
 })
 
-test('repoReachable says yes only for a 200, and no for a bad name or a failed call', async () => {
+test('repoReachable accepts only repos the token was minted for, never any public repo', async () => {
   const { repoReachable } = await import('../src/github.ts')
-  const ok = (async () => new Response('{}', { status: 200 })) as typeof fetch
-  const missing = (async () => new Response('', { status: 404 })) as typeof fetch
+  const urls: string[] = []
+  // The installation lists one repo; /repos/{any public repo} would answer 200, and must not be asked.
+  const github = (async (url: string | URL) => {
+    urls.push(String(url))
+    if (String(url).includes('/installation/repositories')) {
+      return Response.json({ repositories: [{ id: 1, full_name: 'Panagi-E/Mine' }] })
+    }
+    return Response.json({ full_name: 'attacker/evil' })
+  }) as typeof fetch
+  assert.equal(await repoReachable('t', 'panagi-e/mine', github), true)
+  assert.equal(await repoReachable('t', 'attacker/evil', github), false)
+  assert.ok(urls.every((u) => u.includes('/installation/repositories')))
+  const refused = (async () => new Response('', { status: 401 })) as typeof fetch
   const broken = (async () => { throw new Error('down') }) as typeof fetch
-  assert.equal(await repoReachable('t', 'a/b', ok), true)
-  assert.equal(await repoReachable('t', 'a/b', missing), false)
-  assert.equal(await repoReachable('t', 'a/b', broken), false)
-  assert.equal(await repoReachable('t', 'not a repo', ok), false)
+  assert.equal(await repoReachable('t', 'panagi-e/mine', refused), false)
+  assert.equal(await repoReachable('t', 'panagi-e/mine', broken), false)
+  assert.equal(await repoReachable('t', 'not a repo', github), false)
+})
+
+test('repoReachable reads every page of the installation list', async () => {
+  const { repoReachable } = await import('../src/github.ts')
+  const page = (n: number) => Array.from({ length: n }, (_, i) => ({ id: i, full_name: `o/r${i}` }))
+  const github = (async (url: string | URL) =>
+    Response.json({ repositories: String(url).endsWith('&page=1') ? page(100) : [{ id: 999, full_name: 'o/late' }] })) as typeof fetch
+  assert.equal(await repoReachable('t', 'o/late', github), true)
 })

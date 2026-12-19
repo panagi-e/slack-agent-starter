@@ -194,8 +194,9 @@ function fromB64(text: string) {
 // 5. THE CHANNEL'S REPO. A github.com/owner/repo link, `repo: owner/repo`, or a topic that is only
 //    `owner/repo` names the channel's default repo; the topic wins over the purpose. It reaches Claude as a prompt line, with the
 //    topic and purpose as the channel's words (data, not orders). Anyone in the channel can change
-//    it with no deploy, which is the point. So the turn names the repo only when its own GitHub
-//    token reaches it (src/turn.ts): a topic can never point the bot outside the App's repos.
+//    it with no deploy, which is the point. So the turn names the repo only when it is one of the
+//    repos its own GitHub token was minted for (GET /installation/repositories, src/turn.ts), never
+//    just any public repo: a topic can never point the bot outside the App's repos.
 
 export interface ChannelContext {
   name?: string
@@ -236,8 +237,11 @@ export function contextFromInfo(info: Record<string, unknown> | null): ChannelCo
 
 const OWNER = '[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})'
 const NAME = '[A-Za-z0-9._-]{1,100}'
-/** github.com only at a boundary (no notgithub.com, no gist.github.com), with or without a scheme. */
-const REPO_LINK = new RegExp(`(?:^|[\\s(<|])(?:https?://)?(?:www\\.)?github\\.com/(${OWNER})/(${NAME})`, 'i')
+/**
+ * github.com only at a boundary (no notgithub.com, no gist.github.com), with or without a scheme.
+ * Not after `|`: in a Slack link `<url|text>` only the url counts, never the display text.
+ */
+const REPO_LINK = new RegExp(`(?:^|[\\s(<])(?:https?://)?(?:www\\.)?github\\.com/(${OWNER})/(${NAME})`, 'i')
 /** `repo: owner/repo` anywhere, or `owner/repo` as the whole text. Prose like "and/or" is not a repo. */
 const REPO_LABEL = new RegExp(`(?:^|[\\s(|])repo:\\s*\`?(${OWNER})/(${NAME})`, 'i')
 const REPO_ALONE = new RegExp(`^\\s*\`?(${OWNER})/(${NAME}?)\`?\\s*$`)

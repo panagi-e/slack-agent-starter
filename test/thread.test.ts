@@ -108,6 +108,7 @@ test('a turn that never reports back is freed after its limit, and waiting messa
     assert.equal(r.lostTurnId, 'turn-1')
     assert.equal(r.next?.turnId, 'turn-2')
   }
+  assert.equal(data.last?.outcome, 'failed', 'a lost turn counts as failed, so the board and the status repair say ❌')
 })
 
 test('rule 4: a message during a pause waits, and runs once the pause returns', () => {
