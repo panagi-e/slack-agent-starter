@@ -110,7 +110,7 @@ function repairBox() {
         failed += r.lines.filter((l) => l.error).length
         offset = r.next
       }
-      out.textContent = `Done: ${seen} threads checked, ${changed} fixed${failed ? `, ${failed} could not be fixed (see the Worker log)` : ''}.`
+      out.textContent = `Done: ${seen} threads checked, ${changed} fixed${failed ? `, ${failed} could not be fixed (details in `wrangler tail` or the Cloudflare dashboard logs)` : ''}.`
     } catch (err) {
       out.textContent = `Stopped: ${err.message}`
     }
