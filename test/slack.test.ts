@@ -111,6 +111,10 @@ test("setThreadStatus puts one status on the thread's top message and takes the 
   for (const e of THREAD_STATUS_EMOJIS.filter((e) => e !== 'question')) assert.ok(calls.includes(`reactions.remove 1.0 ${e}`))
   assert.equal(calls.length, THREAD_STATUS_EMOJIS.length)
   assert.equal(calls.at(-1), 'reactions.add 1.0 question')
+  // A thread that waited for a sandbox (src/thread.ts rule 11) loses its ⏳ when work starts.
+  calls.length = 0
+  await setThreadStatus(env, 'C1', '1.0', '2.0', 'eyes')
+  assert.ok(calls.includes('reactions.remove 1.0 hourglass_flowing_sand'))
 
   calls.length = 0
   await setThreadStatus(env, 'C1', '1.0', '1.0', 'eyes')
@@ -161,6 +165,9 @@ test("the top message's right status comes from the thread: running, or how its 
   assert.equal(desiredThreadStatus(view({ last: last('question') }), true), 'question')
   assert.equal(desiredThreadStatus(view({ last: last('failed') }), false), 'x')
   assert.equal(desiredThreadStatus(view({ last: last('stopped') }), false), 'octagonal_sign')
+  // Waiting for a free sandbox (src/thread.ts rule 11): messages in line, no turn running.
+  assert.equal(desiredThreadStatus(view({ queued: 2, last: last('answered') }), false), 'hourglass_flowing_sand')
+  assert.equal(desiredThreadStatus(view({ queued: 2, running: { startedAt: 1, stopping: false } }), false), 'eyes')
 })
 
 test('statusFix leaves exactly the right status and never touches other reactions', async () => {

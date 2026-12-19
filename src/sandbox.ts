@@ -101,6 +101,15 @@ async function getOrCreateSandbox(env: Env, channel: string, threadTs: string) {
   })
 }
 
+/**
+ * Makes sure the thread has a running sandbox (creates or resumes it) and nothing more. A turn
+ * retried after the provider was full (src/thread.ts rule 11) calls this first, so a refusal costs
+ * one API call: no status message, reactions or tokens.
+ */
+export async function reserveThreadSandbox(env: Env, channel: string, threadTs: string) {
+  await getOrCreateSandbox(env, channel, threadTs)
+}
+
 /** Pauses the thread's sandbox if it has one. Finds it by id and never connects (connect resumes). */
 export async function pauseThreadSandbox(env: Env, channel: string, threadTs: string) {
   const id = await findSandboxId(env, channel, threadTs)

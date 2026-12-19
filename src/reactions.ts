@@ -21,7 +21,7 @@ export const STOPPED_EMOJI = 'octagonal_sign'
 /** A follow-up handed to the running turn (src/thread.ts rule 7), in place of the hourglass. */
 export const MIDTURN_EMOJI = 'incoming_envelope'
 /** The thread's overall state, worn by its top message: one of these at a time. */
-export const THREAD_STATUS_EMOJIS = [WORKING_EMOJI, DONE_EMOJI, OPEN_EMOJI, QUESTION_EMOJI, FAILED_EMOJI, STOPPED_EMOJI]
+export const THREAD_STATUS_EMOJIS = [WORKING_EMOJI, QUEUED_EMOJI, DONE_EMOJI, OPEN_EMOJI, QUESTION_EMOJI, FAILED_EMOJI, STOPPED_EMOJI]
 
 /**
  * The thread's overall status after a turn, from the turn's own: ✅ only when nothing is left to
@@ -50,12 +50,14 @@ export async function setThreadStatus(env: Env, channel: string, threadTs: strin
 
 /**
  * The status a thread's top message should wear, from what its Durable Object knows: 👀 while a
- * turn runs, else how the last turn ended (🟡 instead of ✅ with work still open). Null when the
+ * turn runs, ⏳ while messages wait with none running, else how the last turn ended (🟡 instead of ✅ with work still open). Null when the
  * thread has never finished a turn: nothing to say.
  */
 export function desiredThreadStatus(view: ThreadBoardView | null, openWork: boolean): string | null {
   if (!view) return null
   if (view.running) return WORKING_EMOJI
+  // Messages in line with no turn running: the thread waits for a free sandbox (src/thread.ts rule 11).
+  if (view.queued > 0) return QUEUED_EMOJI
   if (!view.last) return null
   const turn = { answered: DONE_EMOJI, question: QUESTION_EMOJI, failed: FAILED_EMOJI, stopped: STOPPED_EMOJI }[view.last.outcome]
   return threadStatusEmoji(turn, openWork)
