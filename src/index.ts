@@ -29,7 +29,7 @@ import { checkTranscriptSize, transcriptKey } from './transcripts.ts'
 import { checkLiveEntries } from './live.ts'
 import { publishHome, uiRoute } from './ui-routes.ts'
 import { uiOrigin } from './ui.ts'
-import { DONE_EMOJI, FAILED_EMOJI, MIDTURN_EMOJI, QUESTION_EMOJI, QUEUED_EMOJI, runTurnJob, setThreadStatus, STOPPED_EMOJI, threadStatusEmoji, WORKING_EMOJI, type TurnJob } from './turn.ts'
+import { DONE_EMOJI, FAILED_EMOJI, MIDTURN_EMOJI, QUESTION_EMOJI, QUEUED_EMOJI, runTurnJob, setThreadStatus, STOPPED_EMOJI, threadStatusEmoji, topStatusIsOurs, WORKING_EMOJI, type TurnJob } from './turn.ts'
 
 export { ThreadState } from './thread-state.ts'
 
@@ -311,8 +311,8 @@ async function sandboxCallback(request: Request, env: Env) {
   const threadEmoji = threadStatusEmoji(finalEmoji, openWork)
   // A message that waited for this turn may already have started the next one (finish() starts it),
   // which put 👀 on the top message. Its status wins; this one would put ✅ back beside it.
-  const next = await threadStub(env, channel, threadTs).liveView().catch(() => null)
-  const topIsOurs = !next?.running || next.running.turnId === turnId
+  const live = await threadStub(env, channel, threadTs).liveView().catch(() => null)
+  const topIsOurs = topStatusIsOurs(Boolean(claim.next), live, turnId)
   // When the turn's message IS the top message, it wears the thread's status, unless the next turn owns it.
   if (lastTs !== threadTs || topIsOurs) await react(env, channel, lastTs, lastTs === threadTs ? threadEmoji : finalEmoji, WORKING_EMOJI)
   if (topIsOurs) await setThreadStatus(env, channel, threadTs, lastTs, threadEmoji)

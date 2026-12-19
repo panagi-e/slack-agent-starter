@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers'
 import { idlePauseMs, maxTurnMs, type Env } from './env.ts'
-import { FAILED_EMOJI, setThreadStatus } from './reactions.ts'
+import { markLostTurn } from './reactions.ts'
 import { pauseThreadSandbox } from './sandbox.ts'
 import { deleteMessage, postInThread } from './slack.ts'
 import {
@@ -217,7 +217,7 @@ export class ThreadState extends DurableObject<Env> {
         )
         if (result.lostStatusTs) await deleteMessage(this.env, data.channel, result.lostStatusTs)
         // The lost turn put 👀 on the top message and nothing will take it off: say it failed.
-        if (!result.next) await setThreadStatus(this.env, data.channel, data.threadTs, '', FAILED_EMOJI)
+        await markLostTurn(this.env, data.channel, data.threadTs, Boolean(result.next))
         if (result.next) await this.start(result.next)
         break
       case 'pause': {

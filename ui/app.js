@@ -106,11 +106,11 @@ function repairBox() {
         out.textContent = `Checking threads… ${seen} so far, ${changed} fixed.`
         const r = await api('/repair-status', { offset })
         seen += r.lines.length
-        changed += r.lines.filter((l) => l.removed.length || l.added).length
+        changed += r.lines.filter((l) => !l.error && (l.removed.length || l.added)).length
         failed += r.lines.filter((l) => l.error).length
         offset = r.next
       }
-      out.textContent = `Done: ${seen} threads checked, ${changed} fixed${failed ? `, ${failed} could not be read` : ''}.`
+      out.textContent = `Done: ${seen} threads checked, ${changed} fixed${failed ? `, ${failed} could not be fixed (see the Worker log)` : ''}.`
     } catch (err) {
       out.textContent = `Stopped: ${err.message}`
     }

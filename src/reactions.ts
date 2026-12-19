@@ -37,9 +37,10 @@ export function threadStatusEmoji(turnEmoji: string, hasOpenWork: boolean) {
  * thread stands without opening it. It takes off whichever status it wore before. When the top
  * message IS the turn's message, its own reaction already says it, so this does nothing.
  *
- * The others come off FIRST and the new one goes on after, never all at once: two writers that
- * overlap (a turn ending while the next one starts) then leave the later one's status, where the
- * old all-at-once order could leave both, such as 👀 next to ✅.
+ * The others come off first and the new one goes on after. That narrows, but does not close, the
+ * gap two overlapping writers could leave both in (👀 next to ✅): their calls can still interleave.
+ * The real protection is that a finished turn leaves the top alone once the next one started
+ * (topStatusIsOurs), and the web UI's repair (src/status-repair.ts) for anything that slips by.
  */
 export async function setThreadStatus(env: Env, channel: string, threadTs: string, messageTs: string, emoji: string) {
   if (threadTs === messageTs) return
@@ -65,4 +66,19 @@ export function statusFix(own: string[], want: string | null): { remove: string[
   const statuses = own.filter((e) => THREAD_STATUS_EMOJIS.includes(e))
   if (!want) return { remove: [], add: null }
   return { remove: statuses.filter((e) => e !== want), add: statuses.includes(want) ? null : want }
+}
+
+/**
+ * Whether a finished turn may still set the top message's status. Not when finish() started the
+ * next turn (`startedNext`), even if that turn already ended: its status is newer. Not when another
+ * turn is running now. A failed read of the thread (`live` null) lets it write, as before.
+ */
+export function topStatusIsOurs(startedNext: boolean, live: { running: { turnId: string } | null } | null, turnId: string): boolean {
+  if (startedNext) return false
+  return !live?.running || live.running.turnId === turnId
+}
+
+/** A lost turn left 👀 on the top message and nothing else will take it off: ❌, unless the next turn starts. */
+export async function markLostTurn(env: Env, channel: string, threadTs: string, startsNext: boolean) {
+  if (!startsNext) await setThreadStatus(env, channel, threadTs, '', FAILED_EMOJI)
 }

@@ -184,7 +184,9 @@ async function api(request: Request, env: Env, url: URL, email: string): Promise
     if (!Number.isInteger(offset) || offset < 0 || offset > 100_000) return json({ ok: false, error: 'offset must be a whole number' }, 400)
     const result = await repairPage(env, offset)
     const fixed = result.lines.filter((l) => l.removed.length || l.added).length
-    console.log(`ui: ${email} repaired status reactions, threads ${offset}+${result.lines.length}, ${fixed} changed`)
+    const failed = result.lines.filter((l) => l.error).length
+    for (const l of result.lines) if (l.error) console.warn(`repair ${l.channel}:${l.thread_ts}: ${l.error}`)
+    console.log(`ui: ${email} repaired status reactions, threads ${offset}+${result.lines.length}, ${fixed} changed, ${failed} failed`)
     return json({ ok: true, ...result })
   }
 
