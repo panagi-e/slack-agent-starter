@@ -175,9 +175,15 @@ gets a token for the memory repo; see [Memory](#memory).
 - **One sandbox per thread.** The Worker finds a thread's sandbox by the thread id stored on the
   sandbox itself, so no database is needed. The Claude session id is made from the thread id, so
   `claude --resume` finds the conversation the same way.
-- **Paused, not deleted.** 5 minutes after a thread goes quiet, its sandbox is paused. A paused
-  sandbox costs no compute and keeps its disk, so the next message in the thread resumes it in a
-  few seconds with its history and files.
+- **Paused, not deleted.** 2 minutes after a thread goes quiet (`IDLE_PAUSE_MINUTES`), its sandbox
+  is paused. A paused sandbox costs no compute and keeps its disk, so the next message in the
+  thread resumes it in a few seconds with its history and files.
+- **Busy, queued.** When the provider refuses a sandbox because the account already runs as many
+  as its plan allows (E2B's "maximum number of concurrent sandboxes"), the turn is not failed. The
+  thread posts "Busy, queued" once, its messages and top message wear an ⏳, and it tries again
+  about every minute (±15 s, so threads refused together spread out) for up to an hour (rule 11 in
+  `src/thread.ts`). A retry first asks for a sandbox, so while the provider stays full it posts and
+  reacts nothing. Messages sent meanwhile join the line and run in the same turn.
 - **One turn at a time.** Each thread has a Cloudflare Durable Object that lets one Claude turn run at a
   time. A message with files that arrives during a turn gets an ⏳ and goes into the next turn.
 - **Follow-ups reach the running turn.** A plain follow-up sent while Claude works ("actually, use
@@ -561,7 +567,7 @@ In `wrangler.jsonc` under `vars`. Run `npm run deploy` after you change one.
 | Var | Default | What it does |
 |---|---|---|
 | `MAX_TURN_MINUTES` | 45 | How long one turn may run. Keep it under 50 on E2B Hobby. |
-| `IDLE_PAUSE_MINUTES` | 5 | How long a thread may be quiet before its sandbox pauses. |
+| `IDLE_PAUSE_MINUTES` | 2 | How long a thread may be quiet before its sandbox pauses. A running sandbox counts toward the provider's concurrent limit; a paused one does not. |
 | `SANDBOX_TEMPLATE` | `slack-agent` | The sandbox image name. |
 | `MEMORY_REPO` | (set by setup) | The memory repo, `owner/name`. Required. |
 | `UI_HOST` | (set by setup) | The web UI's own hostname, a custom domain on the Worker (also in `routes`). Empty: no web UI. |
