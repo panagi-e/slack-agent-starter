@@ -226,17 +226,19 @@ test('no turn token when the App is installed on the memory repo alone', async (
 
 test('getPull: null only for a missing PR or a repo outside the installation; a broken App setup throws', async () => {
   const env = { GITHUB_APP_ID: '1', GITHUB_APP_PRIVATE_KEY: privateKey, GITHUB_INSTALLATION_ID: '7' } as never
+  const signals: unknown[] = []
   const world = (token: Response, pull: Response = Response.json({ state: 'open' })) =>
     (async (url: string, init?: RequestInit) => {
       if (url.endsWith('/access_tokens')) return token.clone()
       if (url.includes('/pulls/')) {
-        assert.ok(init?.signal, 'the PR fetch has a timeout')
+        signals.push(init?.signal)
         return pull.clone()
       }
-      throw new Error(url)
+      return new Response('unexpected', { status: 500 })
     }) as typeof fetch
   const ok = Response.json({ token: 'ghs_1' })
   assert.deepEqual(await getPull(env, 'me/app', 4, world(ok)), { state: 'open' })
+  assert.ok(signals[0] instanceof AbortSignal, 'the PR fetch has a timeout')
   assert.equal(await getPull(env, 'me/app', 4, world(ok, new Response('{}', { status: 404 }))), null, 'no such PR')
   const notInstalled = new Response('{"message":"There is at least one repository that does not exist or is not accessible to the parent installation."}', { status: 422 })
   assert.equal(await getPull(env, 'me/other', 4, world(notInstalled)), null, 'repo not in the installation')
