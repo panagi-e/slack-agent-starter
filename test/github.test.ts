@@ -187,3 +187,14 @@ test('no turn token when the App is installed on the memory repo alone', async (
   const env = { GITHUB_APP_ID: '1', GITHUB_APP_PRIVATE_KEY: privateKey, GITHUB_INSTALLATION_ID: '7', MEMORY_REPO: 'me/bot-memory' } as never
   assert.equal(await mintTurnToken(env, fakeFetch), null)
 })
+
+test('repoReachable says yes only for a 200, and no for a bad name or a failed call', async () => {
+  const { repoReachable } = await import('../src/github.ts')
+  const ok = (async () => new Response('{}', { status: 200 })) as typeof fetch
+  const missing = (async () => new Response('', { status: 404 })) as typeof fetch
+  const broken = (async () => { throw new Error('down') }) as typeof fetch
+  assert.equal(await repoReachable('t', 'a/b', ok), true)
+  assert.equal(await repoReachable('t', 'a/b', missing), false)
+  assert.equal(await repoReachable('t', 'a/b', broken), false)
+  assert.equal(await repoReachable('t', 'not a repo', ok), false)
+})

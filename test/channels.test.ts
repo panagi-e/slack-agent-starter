@@ -163,3 +163,19 @@ test('channel lines name the channel, quote its words on one line and state the 
   assert.deepEqual(channelLines({}), [])
   assert.ok(channelLines({ purpose: 'x'.repeat(500) })[0].length < 400)
 })
+
+test('only a real github.com link counts, a repo: label wins, and pages or prose are not repos', () => {
+  assert.equal(repoIn('see notgithub.com/a/b'), null)
+  assert.equal(repoIn('https://gist.github.com/bob/abc123'), null)
+  assert.equal(repoIn('https://github.com/settings/tokens'), null)
+  assert.equal(repoIn('and/or'), null)
+  assert.equal(repoIn('github.com/a/b'), 'a/b')
+  assert.equal(repoIn('Docs: https://github.com/x/docs | repo: a/b'), 'a/b')
+})
+
+test('a named repo the turn cannot reach is said so, not used', () => {
+  const lines = channelLines({ topic: 'other/repo', repoReachable: false })
+  assert.ok(lines.some((l) => /does not reach it/.test(l)))
+  assert.ok(!lines.some((l) => /^This channel's repo is/.test(l)))
+  assert.ok(channelLines({ topic: 'a/b', repoReachable: true }).some((l) => /^This channel's repo is a\/b/.test(l)))
+})

@@ -1,9 +1,9 @@
 import { signCallbackToken } from './callback-token.ts'
 import { channelSecretsForTurn } from './channel-store.ts'
-import { contextFromInfo } from './channels.ts'
+import { channelRepo, contextFromInfo, type ChannelContext } from './channels.ts'
 import { claudeAuth, maxTurnMs, type Env } from './env.ts'
 import { manifestFor } from './files.ts'
-import { githubMissing, mintTurnToken } from './github.ts'
+import { githubMissing, mintTurnToken, repoReachable } from './github.ts'
 import { buildPrompt, sessionIdFor, type OpenWork } from './prompt.ts'
 import { threadFollows } from './pr-follow-store.ts'
 import { listRoutines } from './routine-store.ts'
@@ -82,7 +82,7 @@ export async function runTurnJob(env: Env, job: TurnJob, attempt: number, maxAtt
         githubEnabled: Boolean(githubToken),
         open: await openWork(env, channel, threadTs),
         // The channel's name, topic and purpose; its repo comes from them (rule 5 in src/channels.ts).
-        channel: channel.startsWith('D') ? undefined : contextFromInfo(await channelInfo(env, channel)),
+        channel: channel.startsWith('D') ? undefined : await channelContext(env, channel, githubToken),
       }) +
       githubNote +
       (secrets.note ? `\n${secrets.note}` : '')
@@ -181,3 +181,14 @@ async function openWork(env: Env, channel: string, threadTs: string): Promise<Op
 
 /** A failure a retry cannot fix, such as a missing secret. */
 class Fatal extends Error {}
+
+/**
+ * The channel's name, topic and purpose, and whether this turn's token reaches the repo they name
+ * (rule 5 in src/channels.ts). With no token, no named repo is reachable.
+ */
+async function channelContext(env: Env, channel: string, githubToken: string | null): Promise<ChannelContext> {
+  const ctx = contextFromInfo(await channelInfo(env, channel))
+  const repo = channelRepo(ctx)
+  if (!repo) return ctx
+  return { ...ctx, repoReachable: githubToken ? await repoReachable(githubToken, repo) : false }
+}
