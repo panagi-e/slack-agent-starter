@@ -12,6 +12,7 @@
 
 import { spawnSync } from 'node:child_process'
 import { realpathSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 
 /** What a person can do in a browser, plus looking (snapshot, find, console) and recording. */
@@ -41,11 +42,24 @@ export function childEnv(env) {
   return { ...out, NO_UPDATE_NOTIFIER: '1' }
 }
 
-/** Commands that take a URL. Only web pages: javascript:, data: and file: URLs run or load code. */
+/** Commands that take a URL. Only pages of the app running in this sandbox: localhost over http(s).
+ * That also keeps javascript:, data: and file: URLs out, and `upload` from sending files elsewhere. */
 const URL_COMMANDS = new Set(['open', 'goto', 'tab-new'])
-const SCHEME = /^([a-z][a-z0-9+.-]*):/i
-const HOST_PORT = /^[a-z0-9.-]+:\d+(\/|$)/i // localhost:3000, which has no scheme
-const CODE_SCHEMES = new Set(['javascript', 'data', 'file', 'vbscript', 'blob', 'about', 'chrome', 'view-source'])
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '0.0.0.0'])
+
+/** True for http(s) URLs on this machine: http://localhost:3000/x, localhost:3000, 127.0.0.1:8080. */
+export function isLocalUrl(word) {
+  if (/\s/.test(word)) return false
+  let url
+  try {
+    url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(word) ? word : `http://${word}`)
+  } catch {
+    return false
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return false
+  if (url.username || url.password) return false
+  return LOCAL_HOSTS.has(url.hostname) || url.hostname.endsWith('.localhost')
+}
 
 export const USAGE = `usage: browse COMMAND [args]. Commands: ${[...ALLOWED].join(', ')}`
 
@@ -55,19 +69,26 @@ export const wantsHelp = (args) => !args.some((a) => !a.startsWith('-')) || args
 /** Null when the command is allowed (help counts), otherwise why not. */
 export function refusal(args) {
   if (wantsHelp(args)) return null
-  const cmd = args.find((a) => !a.startsWith('-'))
+  // The command must come first. Playwright's parser gives flags like -s/--session the next word as
+  // their value, so `browse -s click eval x` would run eval if any later word counted as the command.
+  const cmd = args[0]
+  if (cmd.startsWith('-')) return `browse: put the command first (browse COMMAND [args]), not "${cmd}".`
   if (!ALLOWED.has(cmd)) {
     return `browse: "${cmd}" is not something a user can do, so it is blocked while checking a change. ` +
       'Use clicks, typing, keys, snapshot and screenshot. If the check truly needs more, say so in your reply instead.'
   }
-  const flag = args.find((a) => BLOCKED_FLAGS.test(a))
-  if (flag) return `browse: ${flag.split('=')[0]} is blocked; the browser setup is fixed.`
+  for (const a of args.slice(1)) {
+    if (a === '--') return 'browse: "--" is blocked.'
+    if (/^-[^-]/.test(a) || /^--session\b/.test(a)) return `browse: ${a.split('=')[0]} is blocked; use the default session and --long=value flags.`
+    if (BLOCKED_FLAGS.test(a)) return `browse: ${a.split('=')[0]} is blocked; the browser setup is fixed.`
+  }
   if (URL_COMMANDS.has(cmd)) {
-    // Every word after the command, as a flag's value can push the URL along.
-    for (const word of args.slice(args.indexOf(cmd) + 1).filter((a) => !a.startsWith('-'))) {
-      const scheme = word.trim().match(SCHEME)?.[1].toLowerCase()
-      const web = !scheme || scheme === 'http' || scheme === 'https' || (HOST_PORT.test(word.trim()) && !CODE_SCHEMES.has(scheme))
-      if (!web) return `browse: only http and https pages; "${scheme}:" URLs are blocked.`
+    // Every other word must be a local URL: a flag's separate value could otherwise carry one along.
+    for (const word of args.slice(1).filter((a) => !a.startsWith('-'))) {
+      if (!isLocalUrl(word)) {
+        return `browse: "${word}" is not a page of the app on this machine. Only http(s)://localhost URLs are allowed ` +
+          '(give flags as --name=value). To check a deployed site, say in your reply that browse cannot.'
+      }
     }
   }
   return null
@@ -75,8 +96,31 @@ export function refusal(args) {
 
 /** The `playwright cli` arguments for an allowed command. `open` gets the fixed config. */
 export function cliArgs(args) {
-  const cmd = args.find((a) => !a.startsWith('-'))
-  return ['cli', ...args, ...(cmd === 'open' ? ['--config', CONFIG] : [])]
+  // The config goes straight after `open`, before anything the caller wrote.
+  return args[0] === 'open' ? ['cli', 'open', '--config', CONFIG, ...args.slice(1)] : ['cli', ...args]
+}
+
+/** A second opinion from Playwright's own parser, when it is installed: it must read the same command,
+ * the fixed config and no session. Null when it agrees (or is not there), otherwise why not. */
+export function parserDisagrees(args, parse = loadParser()) {
+  if (!parse) return null
+  const parsed = parse(cliArgs(args).slice(1))
+  if (parsed._?.[0] !== args[0]) return `browse: Playwright would read the command as "${parsed._?.[0]}", not "${args[0]}".`
+  if (args[0] === 'open' && parsed.config !== CONFIG) return 'browse: the fixed config would be lost.'
+  if (parsed.s !== undefined || parsed.session !== undefined) return 'browse: sessions are blocked.'
+  for (const word of args[0] && URL_COMMANDS.has(args[0]) ? parsed._.slice(1) : []) {
+    if (!isLocalUrl(String(word))) return `browse: "${word}" is not a page of the app on this machine.`
+  }
+  return null
+}
+
+function loadParser() {
+  try {
+    const require = createRequire(PLAYWRIGHT.replace(/\.bin\/playwright$/, 'playwright-core/package.json'))
+    return require('playwright-core/lib/tools/cli-client/program').parseArgs
+  } catch {
+    return null
+  }
 }
 
 // Run as a command (also through the /usr/local/bin/browse symlink), not when imported by the tests.
@@ -86,7 +130,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
     console.log(USAGE)
     process.exit(0)
   }
-  const why = refusal(args)
+  const why = refusal(args) ?? parserDisagrees(args)
   if (why) {
     console.error(why)
     process.exit(2)

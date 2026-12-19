@@ -26,7 +26,11 @@ and no Playwright or Node settings passed in through the environment. A hook sto
 directly. These are guardrails, not a cage: do not look for a way round them. If the check truly
 needs more, stop and say so.
 
-Screenshots, videos and page snapshots go to `~/work/verify`, never into the app's repo.
+It opens only the app running here (`http(s)://localhost…`), and the command comes first
+(`browse click e3`, flags as `--name=value`). It cannot check a deployed site; say so if asked.
+
+Screenshots, videos and page snapshots go to `~/work/verify`. They show the app and its data, so
+they go to the Slack thread only: never commit them or attach them to GitHub.
 
 Hand the clicking to a sub-agent (Agent tool, `haiku` model) that did not build the change: give
 it the URL, the steps a user takes and what they should see, and tell it to use only `browse`.

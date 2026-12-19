@@ -21,7 +21,7 @@ const BROWSE = new RegExp(START + String.raw`(?:\S*\/)?browse((?:[ \t]+(?:"[^"]*
 
 // NODE_OPTIONS and friends would run code inside browse itself, before it can drop them.
 const LOADER_ENV = new RegExp(START.replace(String.raw`(?:\w+=\S*\s+)*`, String.raw`(?:env\s+(?:-\S+\s+)*)?(?:\w+=\S*\s+)*`) +
-  String.raw`(?:NODE_OPTIONS|NODE_PATH|LD_PRELOAD|LD_LIBRARY_PATH)=(?:"[^"]*"|'[^']*'|\S)*\s+(?:\w+=\S*\s+)*(?:\S*\/)?browse(?=\s|$)`, 'm')
+  String.raw`(?:NODE_OPTIONS|NODE_PATH|LD_PRELOAD|LD_LIBRARY_PATH)=(?:"[^"]*"|'[^']*'|[^\s"'])*\s+(?:\w+=\S*\s+)*(?:\S*\/)?browse(?=\s|$)`, 'm')
 
 /** Null to allow the command, otherwise the reason to block it. */
 export function check(command) {

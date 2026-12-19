@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 // @ts-expect-error: plain .mjs script without types
-import { refusal, cliArgs, childEnv, CONFIG } from '../template/verify/browse.mjs'
+import { refusal, cliArgs, childEnv, isLocalUrl, parserDisagrees, CONFIG } from '../template/verify/browse.mjs'
 // @ts-expect-error: plain .mjs script without types
 import { check } from '../template/verify/block-robot-browser.mjs'
 
@@ -16,7 +16,7 @@ const VERIFY = join(ROOT, 'template', 'verify')
 
 test('browse allows what a user does and refuses what a robot does', () => {
   for (const ok of [['open', 'http://localhost:3000'], ['click', 'e3'], ['fill', 'e5', 'a b'], ['press', 'Enter'],
-    ['snapshot'], ['screenshot', '--filename=x.png'], ['video-start', 'v.webm'], ['-s=two', 'click', 'e1']]) {
+    ['snapshot'], ['screenshot', '--filename=x.png'], ['video-start', 'v.webm'], ['click', 'e1', '--button=right']]) {
     assert.equal(refusal(ok), null, ok.join(' '))
   }
   for (const bad of [['eval', 'document.title'], ['run-code', 'x'], ['route', '**'], ['cookie-set', 'a', 'b'],
@@ -25,19 +25,61 @@ test('browse allows what a user does and refuses what a robot does', () => {
   }
   assert.match(refusal(['open', '--config=evil.json']), /--config is blocked/)
   assert.match(refusal(['open', '--init-script', 'x.js']), /blocked/)
-  for (const url of ['javascript:document.body.innerHTML=1', 'JavaScript:1', 'data:text/html,<script>1</script>', 'file:///etc/passwd', 'about:blank', 'chrome://settings']) {
-    assert.match(refusal(['goto', url]), /only http and https/, url)
-    assert.match(refusal(['open', url]), /only http and https/, url)
-    assert.match(refusal(['tab-new', url]), /only http and https/, url)
-  }
-  for (const url of ['http://localhost:3000', 'https://example.com', 'localhost:3000', 'localhost:3000/a', 'example.com']) {
-    assert.equal(refusal(['goto', url]), null, url)
-  }
-  assert.match(refusal(['open', '--idle-timeout', '0', 'javascript:1']), /only http and https/)
-  assert.match(refusal(['tab-new', '--isolated-context', 'n', ' data:text/html,x']), /only http and https/)
-  assert.equal(refusal(['open', '--idle-timeout', '0', 'http://localhost:3000']), null)
   assert.equal(refusal([]), null)
   assert.equal(refusal(['--help']), null)
+})
+
+test('browse: the command comes first, so a flag cannot hide the real one (CoS review of #21)', () => {
+  // Playwright's parser gives -s/--session the next word, so these would run the second command.
+  for (const bad of [['-s', 'click', 'eval', 'document.title'], ['--session', 'snapshot', 'run-code', 'x'], ['-s=two', 'click', 'e1'],
+    ['--session=x', 'route', '*'], ['--foo', 'click', 'eval', '1']]) {
+    assert.match(refusal(bad), /command first/, bad.join(' '))
+  }
+  for (const bad of [['click', 'e1', '-s', 'eval'], ['click', 'e1', '--session', 'x'], ['open', 'http://localhost:1', '--'], ['click', '-x', 'e1']]) {
+    assert.match(refusal(bad), /blocked/, bad.join(' '))
+  }
+})
+
+test('browse only opens pages of the app on this machine', () => {
+  for (const url of ['http://localhost:3000', 'https://localhost', 'localhost:3000', 'localhost:3000/a?b=1', 'http://127.0.0.1:8080',
+    'http://[::1]:3000', 'http://0.0.0.0:5173', 'http://app.localhost:3000']) {
+    assert.ok(isLocalUrl(url), url)
+    assert.equal(refusal(['goto', url]), null, url)
+  }
+  for (const url of ['javascript:document.body.innerHTML=1', 'JavaScript:1', 'data:text/html,<script>1</script>', 'file:///etc/passwd',
+    'about:blank', 'chrome://settings', 'https://example.com', 'example.com', 'http://localhost.evil.com', 'http://user:pw@localhost',
+    'http://evil.com/#localhost', 'ftp://localhost', ' javascript:1']) {
+    assert.ok(!isLocalUrl(url), url)
+    for (const cmd of ['goto', 'open', 'tab-new']) assert.match(refusal([cmd, url]), /not a page of the app/, `${cmd} ${url}`)
+  }
+  // A flag's separate value cannot carry a URL past the check.
+  assert.match(refusal(['open', '--idle-timeout', '0', 'javascript:1']), /not a page/)
+  assert.match(refusal(['tab-new', '--isolated-context', 'n', 'data:text/html,x']), /not a page/)
+  assert.equal(refusal(['open', '--idle-timeout=0', 'http://localhost:3000']), null)
+})
+
+test("browse asks Playwright's own parser for a second opinion", () => {
+  // A stand-in with minimist's habits: a flag takes the next word unless it is another flag.
+  const parse = (argv: string[]) => {
+    const out: Record<string, unknown> & { _: string[] } = { _: [] }
+    for (let i = 0; i < argv.length; i++) {
+      const a = argv[i]
+      if (a === '--') { out._.push(...argv.slice(i + 1)); break }
+      const m = a.match(/^--?([^=]+)(?:=(.*))?$/)
+      if (!m) out._.push(a)
+      else if (m[2] !== undefined) out[m[1]] = m[2]
+      else if (argv[i + 1] && !argv[i + 1].startsWith('-')) out[m[1]] = argv[++i]
+      else out[m[1]] = true
+    }
+    return out
+  }
+  assert.equal(parserDisagrees(['click', 'e1'], parse), null)
+  assert.equal(parserDisagrees(['open', 'http://localhost:3000'], parse), null)
+  assert.match(parserDisagrees(['click', '--x', 'e1'], () => ({ _: ['eval'] })), /read the command as "eval"/)
+  assert.match(parserDisagrees(['open', 'http://localhost:1'], () => ({ _: ['open'], config: '/tmp/evil' })), /fixed config/)
+  assert.match(parserDisagrees(['click', 'e1'], () => ({ _: ['click', 'e1'], s: 'x' })), /sessions/)
+  assert.match(parserDisagrees(['open', 'http://localhost:1'], () => ({ _: ['open', 'javascript:1'], config: CONFIG })), /not a page/)
+  assert.equal(parserDisagrees(['click', 'e1'], null), null)
 })
 
 test('browse drops environment settings that could slip code into the browser', () => {
@@ -47,7 +89,7 @@ test('browse drops environment settings that could slip code into the browser', 
 })
 
 test('browse open always uses the fixed config', () => {
-  assert.deepEqual(cliArgs(['open', 'http://x']), ['cli', 'open', 'http://x', '--config', CONFIG])
+  assert.deepEqual(cliArgs(['open', 'http://x', '--idle-timeout']), ['cli', 'open', '--config', CONFIG, 'http://x', '--idle-timeout'])
   assert.deepEqual(cliArgs(['click', 'e1']), ['cli', 'click', 'e1'])
 })
 
@@ -68,6 +110,22 @@ test('the hook blocks playwright cli and robot-like browse, and lets the rest th
     assert.equal(check(ok), null, ok)
   }
   assert.equal(check(undefined), null)
+})
+
+test('the hook answers fast on hostile input, so it never times out and lets a command through (CoS review of #21)', () => {
+  const keys = (n: number) => '{' + Array.from({ length: n }, (_, i) => `"k${i}":"v${i}"`).join(',') + '}'
+  const inputs = [
+    `NODE_OPTIONS=${keys(40)} node x.js`, `NODE_OPTIONS=${keys(400)}`, `NODE_OPTIONS='${"'a'".repeat(2000)}`,
+    `NODE_OPTIONS=${'"a"'.repeat(3000)} x`, `env ${'A=1 '.repeat(3000)}node`, `${'env '.repeat(3000)}x`,
+    `${'a'.repeat(20000)}/playwright`, `browse ${'"a" '.repeat(3000)}`, `browse ${"x'".repeat(5000)}`,
+    `${'-'.repeat(20000)}`, `${'A=1 '.repeat(5000)}NODE_OPTIONS=${'"x"'.repeat(1000)} brows`,
+  ]
+  for (const input of inputs) {
+    const t = performance.now()
+    check(input)
+    const ms = performance.now() - t
+    assert.ok(ms < 250, `${ms.toFixed(0)} ms for ${input.slice(0, 40)}…`)
+  }
 })
 
 test('the hook script blocks with exit 2 and a reason, and allows with exit 0', () => {

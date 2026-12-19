@@ -316,6 +316,28 @@ The image also has Playwright (pinned) and a headless Chromium, which browser sk
 recordings, mock-ups) need. They add about 570 MB to the image. Delete that block in
 `template/Dockerfile` if your bot never uses a browser.
 
+## Verify and record
+
+The image also teaches the bot to check a web change the way a user would. After a change to a page,
+the `verify-and-record` skill has it run the app, click through the flow in the headless browser, and
+post a video and a screenshot into the thread (never to GitHub). Three parts, all in
+`template/verify/`:
+
+- `browse` (in `/usr/local/bin`): Playwright's own CLI, cut down to what a person can do: open
+  `localhost` pages, click, type, press keys, scroll, take snapshots, screenshots and video. It
+  refuses running JavaScript on the page, mocking the network, editing cookies or storage, other
+  hosts and URL schemes, and Playwright or Node settings passed in through the environment.
+- A Claude Code hook in `~/.claude/settings.json` that checks every Bash command and blocks calling
+  `playwright cli` directly, or a `browse` command it would refuse. Hooks run even though the runner
+  starts Claude with `--dangerously-skip-permissions` (checked by hand: the hook blocked commands
+  in a session running with permission checks turned off). The runner adds its memory settings to the
+  same file and keeps the hook.
+- The skill itself (`~/.claude/skills/verify-and-record`).
+
+These are guardrails against a checker taking shortcuts, not a security boundary: `bash -c` or a
+script that uses Playwright directly is not stopped. Delete the block in `template/Dockerfile` if you
+do not want it.
+
 ## Pick the model
 
 Each thread runs on **Opus** unless you say otherwise. Send `!model sonnet` (or `opus`, `haiku`) in
