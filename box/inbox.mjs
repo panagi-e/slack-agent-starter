@@ -27,7 +27,7 @@ export function deliver(dir, messages, written) {
   let added = 0
   for (const m of Array.isArray(messages) ? messages : []) {
     if (!TS.test(String(m?.ts)) || written.has(m.ts)) continue
-    const body = JSON.stringify({ ts: m.ts, user: String(m.user ?? ''), text: String(m.text ?? '') })
+    const body = JSON.stringify({ ts: m.ts, user: String(m.user ?? ''), text: String(m.text ?? ''), ...(m.cos === true ? { cos: true } : {}) })
     writeFileSync(join(dir, `${m.ts}.part`), body)
     renameSync(join(dir, `${m.ts}.part`), join(dir, `${m.ts}.json`))
     written.add(m.ts)
@@ -62,7 +62,9 @@ export function takenTs(dir) {
 export function frameMessages(messages) {
   return [
     messages.length > 1 ? 'New messages in the Slack thread, sent while you were working:' : 'A new message in the Slack thread, sent while you were working:',
-    ...messages.map((m) => `<@${m.user}>: ${m.text}`),
+    // Only the first line names the author (as in src/prompt.ts line()), so a message cannot fake another's.
+    // `cos`: the Worker spotted the owner's Chief of Staff (src/prompt.ts isCosPost); same label as there.
+    ...messages.map((m) => `<@${m.user}>${m.cos === true ? " (the owner's Chief of Staff, not the owner)" : ''}: ${String(m.text).replace(/\r\n|[\r\n\u2028\u2029\u0085]/g, '\n  | ')}`),
     '',
     'Say in one short line that you saw it, take it into account, and cover it in your final reply. There is no second reply.',
   ].join('\n')

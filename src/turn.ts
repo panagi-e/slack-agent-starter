@@ -96,6 +96,7 @@ export async function runTurnJob(env: Env, job: TurnJob, attempt: number, maxAtt
         historyLeftOut: history.leftOut,
         githubEnabled: Boolean(githubToken),
         open: await openWork(env, channel, threadTs),
+        owner: env.OWNER_SLACK_USER?.trim() || undefined,
         // The channel's name, topic and purpose; its repo comes from them (rule 5 in src/channels.ts).
         channel: channel.startsWith('D') ? undefined : await channelContext(env, channel, githubToken),
       }) +

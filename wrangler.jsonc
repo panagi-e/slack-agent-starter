@@ -68,6 +68,9 @@
     // The Worker's workers.dev address. A routine made on the web UI reports back here, never to
     // UI_HOST (rule 6 in src/ui.ts). `npm run setup` writes it from the deploy output.
     "WORKER_URL": "",
+    // The owner's Slack user id (U…: profile > ⋮ > Copy member ID). Only their yes in a thread lets
+    // the bot merge a pull request (box/CLAUDE.md). Empty: the bot never merges.
+    "OWNER_SLACK_USER": "",
     // Channels whose name starts with one of these (comma-separated, e.g. "pro-,dev-") are watched:
     // the bot answers every new root message there, no @mention needed. The bot must be in the
     // channel. Empty: only channels marked watched on the Channels page.

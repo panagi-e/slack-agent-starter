@@ -66,6 +66,12 @@ export interface Env {
   WORKER_URL?: string
 
   /**
+   * The owner's Slack user id (U…), a var in wrangler.jsonc. Claude is told that only this person's
+   * yes approves a merge (box/CLAUDE.md "Pull requests"). Empty: nobody's yes does.
+   */
+  OWNER_SLACK_USER?: string
+
+  /**
    * Channel-name prefixes, comma-separated (for example "pro-"), whose channels are watched with
    * no row on the Channels page (rule 4 in src/channels.ts). A var in wrangler.jsonc. Empty: none.
    */

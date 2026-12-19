@@ -41,6 +41,7 @@ jobs:
           ACCESS_TEAM_DOMAIN: ${{ vars.ACCESS_TEAM_DOMAIN }}
           ACCESS_AUD: ${{ vars.ACCESS_AUD }}
           WATCH_CHANNEL_PREFIXES: ${{ vars.WATCH_CHANNEL_PREFIXES }}
+          OWNER_SLACK_USER: ${{ vars.OWNER_SLACK_USER }}
       # Before the new code, so it never runs against tables it expects but that are not there yet.
       - name: Apply database migrations
         run: npx wrangler d1 migrations apply slack-agent --remote --config wrangler.local.jsonc

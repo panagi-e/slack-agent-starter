@@ -9,6 +9,7 @@ import { checkCodeChannelAction, isContextRoot } from './code-channels.ts'
 import { checkPush, MAX_TOTAL_BYTES } from './memory.ts'
 import { pullMemory, pushMemory } from './memory-store.ts'
 import { parseModelCommand } from './models.ts'
+import { isCosPost } from './prompt.ts'
 import { appBotLogin, getPull, parseRepo } from './github.ts'
 import { checkFollowAction, followRefusal, prName } from './pr-follow.ts'
 import { githubWebhook, reconcileDue, reconcileFollows, sweepPrFollows } from './pr-follow-fire.ts'
@@ -380,7 +381,9 @@ async function sandboxProgress(request: Request, env: Env) {
   if (view.stop) return Response.json({ ok: true, stop: true })
   // Follow-ups for this turn (rule 7 in src/thread.ts). They come from this thread's own records,
   // so a sandbox only ever sees messages from its own thread.
-  const messages = view.inbox.map(({ ts, user, text }) => ({ ts, user, text }))
+  // `cos` marks the owner's Chief of Staff (src/prompt.ts isCosPost), so box/inbox.mjs labels it too.
+  const owner = env.OWNER_SLACK_USER?.trim() || undefined
+  const messages = view.inbox.map(({ ts, user, text }) => ({ ts, user, text, ...(isCosPost(owner, user, text) ? { cos: true } : {}) }))
 
   if (view.statusTs && body.activity !== undefined) {
     const line = statusLine({
