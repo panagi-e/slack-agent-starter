@@ -111,6 +111,10 @@ test("setThreadStatus puts one status on the thread's top message and takes the 
   for (const e of THREAD_STATUS_EMOJIS.filter((e) => e !== 'question')) assert.ok(calls.includes(`reactions.remove 1.0 ${e}`))
   assert.equal(calls.length, THREAD_STATUS_EMOJIS.length)
   assert.equal(calls.at(-1), 'reactions.add 1.0 question')
+  // A thread that waited for a sandbox (src/thread.ts rule 11) loses its ⏳ when work starts.
+  calls.length = 0
+  await setThreadStatus(env, 'C1', '1.0', '2.0', 'eyes')
+  assert.ok(calls.includes('reactions.remove 1.0 hourglass_flowing_sand'))
 
   calls.length = 0
   await setThreadStatus(env, 'C1', '1.0', '1.0', 'eyes')
