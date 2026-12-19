@@ -136,7 +136,13 @@ same App lets it clone your repos, push a branch and open a pull request.
    **Checks: Read-only**, **Commit statuses: Read-only**, **Actions: Read-only** (so the bot can see
    why CI failed on its PR and read the failed job's log), **Issues: Read and write** (so specs and
    a work queue can live in issues, and a PR can close the issue it implements). Metadata (read) is
-   added for you.
+   added for you. Optional: **Workflows: Read and write** lets the bot push a branch that changes
+   `.github/workflows/*` (GitHub refuses that push without it). A workflow the bot pushes to any
+   branch can run straight away (`on: push`) with that repo's Actions secrets and its `GITHUB_TOKEN`,
+   in every repo the App is installed on, so protecting `main` does not stop this. Only grant it if
+   you're happy with that: keep secrets in environments with required reviewers and a
+   deployment-branch rule, not as plain repository secrets. Without it, the bot posts workflow files
+   for you to add.
    Under **Subscribe to events**, tick **Check run**, **Status**, **Pull request**,
    **Pull request review**, **Pull request review comment** and **Issue comment**.
 4. "Where can this GitHub App be installed?": **Only on this account**. Click **Create**.
@@ -149,7 +155,8 @@ same App lets it clone your repos, push a branch and open a pull request.
    `GITHUB_WEBHOOK_SECRET`, and run setup again: a value you give always replaces the stored one.
 
 Made the App before this step existed? Open it (Developer settings > GitHub Apps > Edit), do steps
-2 and 3 (including Checks, Commit statuses and Actions: Read-only, and Issues: Read and write), and
+2 and 3 (including Checks, Commit statuses and Actions: Read-only, Issues: Read and write, and
+Workflows: Read and write if you want it), and
 accept the new permissions on the install page (GitHub emails you a link). Until you accept them,
 the bot still opens PRs but cannot see why CI failed or read and write issues.
 
@@ -315,6 +322,11 @@ refused and `.env*` files are left out.
 The image also has Playwright (pinned) and a headless Chromium, which browser skills (screenshots,
 recordings, mock-ups) need. They add about 570 MB to the image. Delete that block in
 `template/Dockerfile` if your bot never uses a browser.
+
+It also has Postgres 17 with pgvector (about 245 MB), so the bot can check a change against a real
+database. It does not start on its own: the bot runs `sudo pg_ctlcluster 17 main start`. It listens
+on localhost only; `psql` needs no password, and apps use `postgresql://user:user@localhost:5432/user`.
+Delete that block too if you never need one.
 
 ## Verify and record
 

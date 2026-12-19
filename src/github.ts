@@ -45,8 +45,20 @@ export const CI_PERMISSIONS = { ...PR_PERMISSIONS, checks: 'read', statuses: 're
  */
 export const TOKEN_PERMISSIONS = { ...CI_PERMISSIONS, issues: 'write' } as const
 
-/** What the turn token asks for, most first; each later one drops what an older App may not have. */
-const TURN_PERMISSION_TIERS = [
+/**
+ * The turn's token when the App also grants Workflows: the bot can then push a branch that changes
+ * `.github/workflows/*` (GitHub refuses that push without it). Optional: an App without it gets
+ * TOKEN_PERMISSIONS and no warning. Workflows can read the repo's Actions secrets, so grant it only
+ * on an App whose repos you're happy for the bot to change CI in (README "GitHub App" step 3).
+ */
+export const WORKFLOW_PERMISSIONS = { ...TOKEN_PERMISSIONS, workflows: 'write' } as const
+
+/**
+ * What the turn token asks for, most first; each later one drops what an older App may not have.
+ * An `optional` permission missing from the App is not warned about.
+ */
+const TURN_PERMISSION_TIERS: Array<{ permissions: Record<string, string>; missing: string; optional?: boolean }> = [
+  { permissions: WORKFLOW_PERMISSIONS, missing: 'Workflows (Read and write)', optional: true },
   { permissions: TOKEN_PERMISSIONS, missing: 'Issues (Read and write)' },
   { permissions: CI_PERMISSIONS, missing: 'Checks, Commit statuses and Actions (Read-only)' },
   { permissions: PR_PERMISSIONS, missing: '' },
@@ -137,7 +149,7 @@ export async function mintTurnToken(env: Env, fetchImpl: typeof fetch = fetch): 
       return token
     } catch (err) {
       if (!(err instanceof GithubTokenError) || err.status !== 422 || i === TURN_PERMISSION_TIERS.length - 1) throw err
-      missing.unshift(tier.missing)
+      if (!tier.optional) missing.unshift(tier.missing)
     }
   }
   throw new Error('unreachable')
