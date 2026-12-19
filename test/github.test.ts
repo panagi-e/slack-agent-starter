@@ -224,6 +224,35 @@ test('no turn token when the App is installed on the memory repo alone', async (
   assert.equal(await mintTurnToken(env, fakeFetch), null)
 })
 
+test('repoReachable accepts only repos the token was minted for, never any public repo', async () => {
+  const { repoReachable } = await import('../src/github.ts')
+  const urls: string[] = []
+  // The installation lists one repo; /repos/{any public repo} would answer 200, and must not be asked.
+  const github = (async (url: string | URL) => {
+    urls.push(String(url))
+    if (String(url).includes('/installation/repositories')) {
+      return Response.json({ repositories: [{ id: 1, full_name: 'Panagi-E/Mine' }] })
+    }
+    return Response.json({ full_name: 'attacker/evil' })
+  }) as typeof fetch
+  assert.equal(await repoReachable('t', 'panagi-e/mine', github), true)
+  assert.equal(await repoReachable('t', 'attacker/evil', github), false)
+  assert.ok(urls.every((u) => u.includes('/installation/repositories')))
+  const refused = (async () => new Response('', { status: 401 })) as typeof fetch
+  const broken = (async () => { throw new Error('down') }) as typeof fetch
+  assert.equal(await repoReachable('t', 'panagi-e/mine', refused), false)
+  assert.equal(await repoReachable('t', 'panagi-e/mine', broken), false)
+  assert.equal(await repoReachable('t', 'not a repo', github), false)
+})
+
+test('repoReachable reads every page of the installation list', async () => {
+  const { repoReachable } = await import('../src/github.ts')
+  const page = (n: number) => Array.from({ length: n }, (_, i) => ({ id: i, full_name: `o/r${i}` }))
+  const github = (async (url: string | URL) =>
+    Response.json({ repositories: String(url).endsWith('&page=1') ? page(100) : [{ id: 999, full_name: 'o/late' }] })) as typeof fetch
+  assert.equal(await repoReachable('t', 'o/late', github), true)
+})
+
 test('getPull: null only for a missing PR or a repo outside the installation; a broken App setup throws', async () => {
   const env = { GITHUB_APP_ID: '1', GITHUB_APP_PRIVATE_KEY: privateKey, GITHUB_INSTALLATION_ID: '7' } as never
   const signals: unknown[] = []
