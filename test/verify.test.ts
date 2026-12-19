@@ -1,0 +1,74 @@
+// The verify-and-record kit in the sandbox image (template/verify): `browse` lets the checker do only
+// what a user can, and the PreToolUse hook keeps it from going round `browse`.
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+// @ts-expect-error: plain .mjs script without types
+import { refusal, cliArgs, CONFIG } from '../template/verify/browse.mjs'
+// @ts-expect-error: plain .mjs script without types
+import { check } from '../template/verify/block-robot-browser.mjs'
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
+const VERIFY = join(ROOT, 'template', 'verify')
+
+test('browse allows what a user does and refuses what a robot does', () => {
+  for (const ok of [['open', 'http://localhost:3000'], ['click', 'e3'], ['fill', 'e5', 'a b'], ['press', 'Enter'],
+    ['snapshot'], ['screenshot', '--filename=x.png'], ['video-start', 'v.webm'], ['-s=two', 'click', 'e1']]) {
+    assert.equal(refusal(ok), null, ok.join(' '))
+  }
+  for (const bad of [['eval', 'document.title'], ['run-code', 'x'], ['route', '**'], ['cookie-set', 'a', 'b'],
+    ['localstorage-set', 'k', 'v'], ['state-load', 'f'], ['network-state-set', 'offline'], ['tracing-start']]) {
+    assert.match(refusal(bad), /not something a user can do/, bad.join(' '))
+  }
+  assert.match(refusal(['open', '--config=evil.json']), /--config is blocked/)
+  assert.match(refusal(['open', '--init-script', 'x.js']), /blocked/)
+  assert.equal(refusal([]), null)
+  assert.equal(refusal(['--help']), null)
+})
+
+test('browse open always uses the fixed config', () => {
+  assert.deepEqual(cliArgs(['open', 'http://x']), ['cli', 'open', 'http://x', '--config', CONFIG])
+  assert.deepEqual(cliArgs(['click', 'e1']), ['cli', 'click', 'e1'])
+})
+
+test('the hook blocks playwright cli and robot-like browse, and lets the rest through', () => {
+  for (const bad of ['playwright cli eval 1', 'npx playwright cli open x', 'playwright-cli click e1',
+    '/home/user/.cache/visualise/node_modules/.bin/playwright cli run-code x', 'cd app && playwright cli snapshot',
+    'browse eval "document.body.innerHTML=1"', 'browse eval 1 2>&1 | head', 'x=$(browse eval 1)', 'FOO=1 browse route "*"',
+    'sudo playwright cli eval 1', 'cd a\nbrowse eval 1', '/usr/local/bin/browse eval 1', 'browse click e1 && browse route "**/api"',
+    "browse open --config=/tmp/c.json http://x"]) {
+    assert.ok(check(bad), bad)
+  }
+  for (const ok of ['browse click e3', 'browse fill e5 "hello there"', 'npm test', 'git commit -m "browse eval docs"',
+    'node shot.mjs', 'npx playwright test', 'browse --help 2>&1', 'browse click e3 > out.txt', 'browse',
+    'cat <<EOF\nNever run browse eval here.\nEOF', 'echo "use playwright cli to"', 'git commit -m "playwright cli docs"', 'echo browser', 'ls ~/.cache/ms-playwright']) {
+    assert.equal(check(ok), null, ok)
+  }
+  assert.equal(check(undefined), null)
+})
+
+test('the hook script blocks with exit 2 and a reason, and allows with exit 0', () => {
+  const run = (input: unknown) => spawnSync(process.execPath, [join(VERIFY, 'block-robot-browser.mjs')], { input: JSON.stringify(input), encoding: 'utf8' })
+  const blocked = run({ tool_name: 'Bash', tool_input: { command: 'browse eval 1' } })
+  assert.equal(blocked.status, 2)
+  assert.match(blocked.stderr, /not something a user can do/)
+  assert.equal(run({ tool_name: 'Bash', tool_input: { command: 'browse click e1' } }).status, 0)
+  assert.equal(run({ tool_name: 'Read', tool_input: { file_path: 'playwright cli' } }).status, 0)
+  assert.equal(spawnSync(process.execPath, [join(VERIFY, 'block-robot-browser.mjs')], { input: 'not json' }).status, 0)
+})
+
+test('the image installs the skill, browse and the hook where settings.json points', () => {
+  const dockerfile = readFileSync(join(ROOT, 'template', 'Dockerfile'), 'utf8')
+  assert.match(dockerfile, /COPY verify\/browse\.mjs verify\/block-robot-browser\.mjs verify\/cli\.config\.json \/usr\/local\/share\/browse\//)
+  assert.match(dockerfile, /verify\/SKILL\.md \/home\/user\/\.claude\/skills\/verify-and-record\/SKILL\.md/)
+  assert.match(dockerfile, /verify\/settings\.json \/home\/user\/\.claude\/settings\.json/)
+  assert.match(dockerfile, /ln -s \/usr\/local\/share\/browse\/browse\.mjs \/usr\/local\/bin\/browse/)
+  const settings = JSON.parse(readFileSync(join(VERIFY, 'settings.json'), 'utf8'))
+  assert.equal(settings.hooks.PreToolUse[0].matcher, 'Bash')
+  assert.equal(settings.hooks.PreToolUse[0].hooks[0].command, 'node /usr/local/share/browse/block-robot-browser.mjs')
+  const skill = readFileSync(join(VERIFY, 'SKILL.md'), 'utf8')
+  assert.match(skill, /^---\nname: verify-and-record\ndescription: .+\n---\n/)
+})
