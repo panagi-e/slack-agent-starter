@@ -129,11 +129,11 @@ async function reactionCall(env: Env, method: string, args: Record<string, unkno
   }
 }
 
-let botUser: Promise<string> | null = null
+// Only the resolved id is kept: a Worker must not await another request's pending promise.
+let botUser = ''
 /** The bot's own Slack user id (auth.test), asked once per isolate. */
-export function botUserId(env: Env): Promise<string> {
-  botUser ??= slackApi(env, 'auth.test', {}).then((r) => String(r.user_id ?? ''))
-  botUser.catch(() => (botUser = null))
+export async function botUserId(env: Env): Promise<string> {
+  if (!botUser) botUser = String((await slackApi(env, 'auth.test', {})).user_id ?? '')
   return botUser
 }
 

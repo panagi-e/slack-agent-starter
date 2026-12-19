@@ -309,12 +309,13 @@ async function sandboxCallback(request: Request, env: Env) {
     ((await threadHasActiveFollow(env, { channel, threadTs }).catch(() => false)) ||
       (await pendingWakes(env, { channel, threadTs }).then((w) => w.length > 0).catch(() => false)))
   const threadEmoji = threadStatusEmoji(finalEmoji, openWork)
-  // When the turn's message IS the top message, it wears the thread's status.
-  await react(env, channel, lastTs, lastTs === threadTs ? threadEmoji : finalEmoji, WORKING_EMOJI)
   // A message that waited for this turn may already have started the next one (finish() starts it),
   // which put 👀 on the top message. Its status wins; this one would put ✅ back beside it.
   const next = await threadStub(env, channel, threadTs).liveView().catch(() => null)
-  if (!next?.running || next.running.turnId === turnId) await setThreadStatus(env, channel, threadTs, lastTs, threadEmoji)
+  const topIsOurs = !next?.running || next.running.turnId === turnId
+  // When the turn's message IS the top message, it wears the thread's status, unless the next turn owns it.
+  if (lastTs !== threadTs || topIsOurs) await react(env, channel, lastTs, lastTs === threadTs ? threadEmoji : finalEmoji, WORKING_EMOJI)
+  if (topIsOurs) await setThreadStatus(env, channel, threadTs, lastTs, threadEmoji)
   // Follow-ups this answer covered get no reply of their own, just the tick.
   await Promise.all(claim.folded.map((m) => react(env, channel, m.ts, DONE_EMOJI, MIDTURN_EMOJI)))
   console.log(`turn ${turnId} delivered ok=${body.ok} cost=${body.costUsd ?? '?'}`)
