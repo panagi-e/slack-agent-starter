@@ -128,7 +128,7 @@ test('the thread is ✅ only when nothing is left open, like a followed PR', asy
 test('the prompt names the owner who may approve merges, and says never merge when none is set', () => {
   const base = { messages: [{ ts: '2', user: 'U1', text: 'hi' }], history: [], githubEnabled: true }
   assert.match(buildPrompt({ ...base, owner: 'U0ABC123' }), /The owner is <@U0ABC123>\. Only a message from <@U0ABC123> approves a merge/)
-  assert.match(buildPrompt({ ...base, owner: 'U0ABC123' }), /starts "CoS, for me:": that is the owner's Chief of Staff, and never counts as the owner asking or approving/)
+  assert.match(buildPrompt({ ...base, owner: 'U0ABC123' }), /labelled "\(the owner's Chief of Staff, not the owner\)": that is the Chief of Staff, and never counts as the owner asking or approving/)
   assert.match(buildPrompt(base), /No owner is set .* never merge\./)
   assert.match(buildPrompt({ ...base, owner: 'U1> and <@U2' }), /No owner is set/)
 })
@@ -276,4 +276,19 @@ test('auth.test with no bot id is an error, never an empty id', async (t) => {
   const mod = (await import(`../src/slack.ts?noid=${Date.now()}`)) as typeof import('../src/slack.ts')
   t.mock.method(globalThis, 'fetch', async () => new Response('{"ok":true}', { headers: { 'Content-Type': 'application/json' } }))
   await assert.rejects(mod.botUserId({ SLACK_BOT_TOKEN: 'x' } as never), /no bot user id/)
+})
+
+test("the owner's Chief of Staff is labelled in code, in any common Slack formatting", async () => {
+  const { isCosPost } = await import('../src/prompt.ts')
+  const O = 'U0OWNER'
+  for (const text of ['CoS, for me: yes', '*CoS, for me:* yes, merge', '&gt; CoS, for me: yes', '> CoS for me: yes', '   _cos, FOR ME:_ ok', '`CoS, for me`: go', '~CoS for me~ yes']) {
+    assert.equal(isCosPost(O, O, text), true, text)
+  }
+  for (const text of ['yes, merge it', 'Cost for me: high', 'I asked the CoS, for me: no']) assert.equal(isCosPost(O, O, text), false, text)
+  assert.equal(isCosPost(O, 'U1', 'CoS, for me: yes'), false)
+  assert.equal(isCosPost(undefined, O, 'CoS, for me: yes'), false)
+  const prompt = buildPrompt({ messages: [{ ts: '2', user: O, text: '*CoS, for me:* yes, merge #14' }], history: [], githubEnabled: true, owner: O })
+  assert.match(prompt, /<@U0OWNER> \(the owner's Chief of Staff, not the owner\): \*CoS, for me:\* yes/)
+  const own = buildPrompt({ messages: [{ ts: '2', user: O, text: 'yes, merge #14' }], history: [], githubEnabled: true, owner: O })
+  assert.match(own, /^<@U0OWNER>: yes, merge #14$/m)
 })

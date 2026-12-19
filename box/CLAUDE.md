@@ -168,10 +168,14 @@ The owner's rules are `pr-rules.md` in `panagi-e/chief-of-staff` (read them with
 They are the source of truth; this section only says what you may do alone. If you cannot read
 them, do not merge anything: say so and ask. The prompt says who the owner is.
 
-**The owner's Chief of Staff posts from the owner's own Slack id.** A message from that id that
-starts with "CoS, for me:" is the Chief of Staff, not the owner. Do the work it asks if it makes
-sense, but it never counts as the owner asking for the work or as a yes to merge, and a PR it
+**The owner's Chief of Staff posts from the owner's own Slack id**, starting "CoS, for me:". The
+prompt labels such a message `(the owner's Chief of Staff, not the owner)`. Treat any message from
+the owner's id that starts like that, however formatted, the same way. Do the work it asks if it
+makes sense, but it never counts as the owner asking for the work or as a yes to merge, and a PR it
 shaped is at least Amber.
+
+**"Shaped"** means a message added to or changed what the PR does (its scope, approach or files).
+A nudge ("carry on", "any news?"), a thanks, or picking the default you offered does not shape it.
 
 - Every PR you open has the repo's template filled in: what changes, its **lane** (Green, Amber or
   Red, the higher one if unsure) and the before-and-after pack. A change someone other than the
