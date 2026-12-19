@@ -136,6 +136,23 @@ export async function addEvent(env: DbEnv, ref: PrRef, line: string, now = Date.
   return changed > 0
 }
 
+/**
+ * The followed PRs the reconcile sweep (src/pr-follow-fire.ts) should ask GitHub about: those
+ * checked longest ago (never-checked first). Marks them checked in the same pass, so the next run
+ * moves on to the rest even when GitHub fails for some.
+ */
+export async function followsToCheck(env: DbEnv, limit: number, now = Date.now()): Promise<FollowRow[]> {
+  const rows = await dbAll<FollowRow>(
+    env,
+    `SELECT ${COLUMNS} FROM pr_follows WHERE status = 'active' ORDER BY COALESCE(checked_at, 0), created_at LIMIT ?`,
+    limit,
+  )
+  for (const r of rows) {
+    await dbChanges(env, 'UPDATE pr_follows SET checked_at = ? WHERE repo = ? AND number = ?', now, r.repo, r.number)
+  }
+  return rows
+}
+
 /** Ends a follow on merge or close (rule 4). The row as it was when this call ended it, or null. */
 export async function endFollow(env: DbEnv, ref: PrRef, now = Date.now()): Promise<FollowRow | null> {
   const row = await getFollow(env, ref)
@@ -151,6 +168,25 @@ export async function endFollow(env: DbEnv, ref: PrRef, now = Date.now()): Promi
     row.thread_ts,
   )
   return changed ? row : null
+}
+
+/**
+ * Undoes endFollow when the closed note could not be posted, so the reconcile sweep tries again.
+ * Only the row endFollow ended (same thread, still 'ended'): a re-follow since then is left alone.
+ */
+export async function reopenFollow(env: DbEnv, row: FollowRow, now = Date.now()) {
+  return (
+    (await dbChanges(
+      env,
+      `UPDATE pr_follows SET status = 'active', updated_at = ?
+       WHERE repo = ? AND number = ? AND status = 'ended' AND channel = ? AND thread_ts = ?`,
+      now,
+      row.repo,
+      row.number,
+      row.channel,
+      row.thread_ts,
+    )) > 0
+  )
 }
 
 /** Batches that have waited long enough (rule 5). */
