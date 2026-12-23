@@ -12,10 +12,11 @@
  *    (https://<team>.cloudflareaccess.com/cdn-cgi/access/certs), issued by that team, for this
  *    application's AUD tag, and inside its time window.
  * 3. WHO IT IS COMES FROM THE JWT. The page shows the email, and changes record it as `updated_by`.
- * 4. A SERVICE TOKEN READS ONLY THE BOARD. A JWT with no `email` but a `common_name` comes from an
- *    Access service token (a script or a local agent, not a person). It may only `GET /ui/api/board`;
- *    every other page and API route, reads and writes alike, is refused (`serviceTokenAllows`). So
- *    a leaked board token cannot change routines, channel settings or secrets, nor read transcripts.
+ * 4. A SERVICE TOKEN READS ONLY THE BOARD AND THE USAGE FEED. A JWT with no `email` but a
+ *    `common_name` comes from an Access service token (a script or a local agent, not a person). It
+ *    may only `GET /ui/api/board` and `GET /ui/api/usage` (what each turn cost, src/usage.ts); every
+ *    other page and API route, reads and writes alike, is refused (`serviceTokenAllows`). So a leaked
+ *    token cannot change routines, channel settings or secrets, nor read transcripts.
  *
  * The checks are plain functions (tested without the network); `accessKeys` is the one fetch.
  */
@@ -105,12 +106,12 @@ export async function verifyAccessJwt(
 }
 
 /** Rule 4: the one thing a service token may do. */
-export const SERVICE_TOKEN_ROUTE = '/ui/api/board'
+export const SERVICE_TOKEN_ROUTES: readonly string[] = ['/ui/api/board', '/ui/api/usage']
 
-/** Rule 4: true when this identity may make this request. A person may make any; a service token only GET the board. */
+/** Rule 4: true when this identity may make this request. A person may make any; a service token only GET the board or the usage feed. */
 export function serviceTokenAllows(identity: AccessIdentity, method: string, pathname: string): boolean {
   if (!identity.service) return true
-  return method === 'GET' && pathname === SERVICE_TOKEN_ROUTE
+  return method === 'GET' && SERVICE_TOKEN_ROUTES.includes(pathname)
 }
 
 /** The issuer, audience and time window. Null when they are fine, else what is wrong. */

@@ -22,7 +22,7 @@ test('the answer is delivered and the lock freed while the transcript upload sti
   mkdirSync(bin)
   writeFileSync(
     join(bin, 'claude'),
-    `#!/bin/sh\necho '{"type":"result","is_error":false,"result":"hello","total_cost_usd":0.01}'\n`,
+    `#!/bin/sh\necho '{"type":"result","is_error":false,"result":"hello","total_cost_usd":0.01,"modelUsage":{"claude-opus-5-5":{"inputTokens":10,"costUSD":0.01}}}'\n`,
   )
   chmodSync(join(bin, 'claude'), 0o755)
   writeFileSync(prompt, 'hi')
@@ -73,7 +73,7 @@ test('the answer is delivered and the lock freed while the transcript upload sti
         setTimeout(() => reject(new Error('the answer waited on the transcript upload')), 10_000),
       ),
     ])
-    assert.deepEqual(JSON.parse(body), { turnId: 'turn-1', ok: true, text: 'hello', costUsd: 0.01 })
+    assert.deepEqual(JSON.parse(body), { turnId: 'turn-1', ok: true, text: 'hello', costUsd: 0.01, models: { 'claude-opus-5-5': { inputTokens: 10, costUSD: 0.01 } } })
     // The upload runs beside the answer (it may land a moment later) and still hangs.
     await uploadStarted
     assert.equal(hanging.length, 1)

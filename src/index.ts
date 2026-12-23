@@ -29,6 +29,7 @@ import { threadStub } from './thread-state.ts'
 import { checkTranscriptSize, transcriptKey } from './transcripts.ts'
 import { checkLiveEntries } from './live.ts'
 import { publishHome, uiRoute } from './ui-routes.ts'
+import { checkCost, checkModels, recordTurnUsage } from './usage.ts'
 import { uiOrigin } from './ui.ts'
 import { DONE_EMOJI, FAILED_EMOJI, MIDTURN_EMOJI, QUESTION_EMOJI, QUEUED_EMOJI, runTurnJob, setThreadStatus, STOPPED_EMOJI, threadStatusEmoji, topStatusIsOurs, WORKING_EMOJI, type TurnJob } from './turn.ts'
 
@@ -301,6 +302,7 @@ async function sandboxCallback(request: Request, env: Env) {
     text?: string
     error?: string
     costUsd?: number
+    models?: unknown
     stopped?: boolean
     taken?: unknown
   } | null
@@ -320,6 +322,8 @@ async function sandboxCallback(request: Request, env: Env) {
   const last = lastTurn({ ok: body.ok === true, stopped, text: body.text, error: body.error }, Date.now())
   const claim = await threadStub(env, channel, threadTs).finish(turnId, { answered: body.ok === true, taken, last })
   if (!claim.accepted) return Response.json({ ok: true, duplicate: true })
+  // What the turn cost, for a Chief of Staff's Costs page (src/usage.ts). Rule 3: never at the answer's expense.
+  await keepTurnUsage(env, { turnId, channel, threadTs, ok: body.ok === true, costUsd: body.costUsd, models: body.models })
 
   const text = body.ok
     ? body.text?.trim() || '_(no reply text)_'
@@ -353,6 +357,24 @@ async function sandboxCallback(request: Request, env: Env) {
   await Promise.all(claim.folded.map((m) => react(env, channel, m.ts, DONE_EMOJI, MIDTURN_EMOJI)))
   console.log(`turn ${turnId} delivered ok=${body.ok} cost=${body.costUsd ?? '?'}`)
   return Response.json({ ok: true })
+}
+
+async function keepTurnUsage(env: Env, t: { turnId: string; channel: string; threadTs: string; ok: boolean; costUsd: unknown; models: unknown }) {
+  try {
+    const name = await channelName(env, t.channel).catch(() => undefined)
+    await recordTurnUsage(env, {
+      turn_id: t.turnId,
+      channel: t.channel,
+      channel_name: name ?? null,
+      thread_ts: t.threadTs,
+      at: Date.now(),
+      ok: t.ok,
+      cost_usd: checkCost(t.costUsd),
+      models: checkModels(t.models),
+    })
+  } catch (err) {
+    console.warn(`turn ${t.turnId}: could not keep its cost:`, (err as Error).message)
+  }
 }
 
 /**

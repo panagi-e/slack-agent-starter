@@ -549,11 +549,30 @@ curl -s https://<UI_HOST>/ui/api/board?limit=30 \
   -H "CF-Access-Client-Secret: $CF_ACCESS_CLIENT_SECRET" | jq '.items[] | {state, title, slack_url}'
 ```
 
+### Turn costs, for a Costs page
+
+`GET /ui/api/usage?since=<ms since the epoch>` lists what each finished turn cost, oldest first, so a
+Chief of Staff can count the bot beside its own Claude use. Without `?since=` it starts 35 days ago.
+The rules are in `src/usage.ts`. Each turn has `turn_id`, `channel`, `channel_name`, `thread_ts`,
+`at` (ms), `ok`, `cost_usd` (Claude Code's `total_cost_usd`: the turn's tokens at API list prices,
+whether the bot runs on a plan or an API key) and `models` (tokens and cost per model). At most 5000
+turns come back; `truncated: true` means ask again from the last `at`. It carries no prompts or
+replies, but it names every channel the bot works in. The same service token reads it:
+
+```sh
+curl -s "https://<UI_HOST>/ui/api/usage?since=$(( ($(date +%s) - 7*86400) * 1000 ))" \
+  -H "CF-Access-Client-Id: $CF_ACCESS_CLIENT_ID" \
+  -H "CF-Access-Client-Secret: $CF_ACCESS_CLIENT_SECRET" | jq '[.turns[].cost_usd // 0] | add'
+```
+
+Turns are counted from the deploy that adds `migrations/0008_turn_usage.sql`; earlier turns are not
+in it. A turn that hit its time limit or was stopped before Claude Code finished has no figures.
+
 **What the service token can reach.** Access on its own would let a service token in your UI
 application's policy call every `/ui/api` route, writes included: routines, channel settings and
 channel secrets. The Worker therefore limits it (rule 4 in `src/access.ts`): a JWT from a service
-token (it has no `email`, only a `common_name`) may only `GET /ui/api/board`. Every other page and
-API route, reads and writes alike, answers 403 to it.
+token (it has no `email`, only a `common_name`) may only `GET /ui/api/board` and
+`GET /ui/api/usage`. Every other page and API route, reads and writes alike, answers 403 to it.
 
 Why the Worker and not a separate Access application for `/ui/api/board`: a second application
 has its own AUD tag, and the Worker accepts only `ACCESS_AUD`, so its tokens would be refused. The
