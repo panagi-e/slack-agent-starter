@@ -54,7 +54,7 @@ export async function uiRoute(request: Request, env: Env): Promise<Response> {
     console.warn(`ui refused ${url.pathname}: ${who.error}`)
     return isApi ? json({ ok: false, error: who.error }, who.status) : new Response(`${who.error}\n`, { status: who.status, headers: uiHeaders('text/plain; charset=utf-8') })
   }
-  // Rule 4 in src/access.ts: a service token reads the board and nothing else.
+  // Rule 4 in src/access.ts: a service token reads the board and the usage feed, nothing else.
   if (!serviceTokenAllows(who.identity, request.method, url.pathname)) {
     const error = `An Access service token may only GET ${SERVICE_TOKEN_ROUTES.join(' or ')}.`
     console.warn(`ui refused ${request.method} ${url.pathname}: service token ${who.identity.email}`)

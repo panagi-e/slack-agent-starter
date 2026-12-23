@@ -12,7 +12,8 @@ import type { Env } from './env.ts'
  *    most MAX_MODELS models, each name a short model-like string. Anything else becomes null.
  * 2. ONE ROW PER TURN. Written only after the turn's answer is claimed, and INSERT OR IGNORE, so a
  *    retried callback never counts a turn twice.
- * 3. KEEPING IT NEVER COSTS THE ANSWER. A failed write is logged and the turn goes on.
+ * 3. KEEPING IT NEVER COSTS THE ANSWER. It runs after the answer is posted; a failed write is logged
+ *    and the turn goes on (that turn's cost is then lost: retries stop at the claim).
  * 4. THE FEED CARRIES NO TEXT. Ids, the channel's name, times and numbers: no prompts, no replies.
  *    It still names every channel the bot works in, private ones included.
  */

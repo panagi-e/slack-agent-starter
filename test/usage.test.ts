@@ -102,11 +102,11 @@ test('?since=: ms since the epoch, the default window when missing, null when no
   for (const bad of ['-1', '1e12', 'yesterday', '1.5', '9'.repeat(16)]) assert.equal(usageSince(bad, now), null, bad)
 })
 
-test('the callback keeps the cost only after the answer is claimed, and never lets it fail the turn', () => {
+test('the callback keeps the cost only after the answer is claimed and posted, and never lets it fail the turn', () => {
   const body = readFileSync(join(root, 'src', 'index.ts'), 'utf8')
   const cb = body.slice(body.indexOf('async function sandboxCallback'), body.indexOf('async function keepTurnUsage'))
   assert.ok(cb.indexOf('if (!claim.accepted)') < cb.indexOf('keepTurnUsage('), 'after the claim')
-  assert.ok(cb.indexOf('keepTurnUsage(') < cb.indexOf('postInThread('), 'before the answer goes out, but it cannot throw')
+  assert.ok(cb.lastIndexOf('postInThread(') < cb.indexOf('keepTurnUsage('), 'after the answer goes out')
   const keep = body.slice(body.indexOf('async function keepTurnUsage'))
   assert.match(keep.slice(0, keep.indexOf('\n}\n')), /try \{[\s\S]*catch \(err\)/)
 })

@@ -322,8 +322,6 @@ async function sandboxCallback(request: Request, env: Env) {
   const last = lastTurn({ ok: body.ok === true, stopped, text: body.text, error: body.error }, Date.now())
   const claim = await threadStub(env, channel, threadTs).finish(turnId, { answered: body.ok === true, taken, last })
   if (!claim.accepted) return Response.json({ ok: true, duplicate: true })
-  // What the turn cost, for a Chief of Staff's Costs page (src/usage.ts). Rule 3: never at the answer's expense.
-  await keepTurnUsage(env, { turnId, channel, threadTs, ok: body.ok === true, costUsd: body.costUsd, models: body.models })
 
   const text = body.ok
     ? body.text?.trim() || '_(no reply text)_'
@@ -336,6 +334,9 @@ async function sandboxCallback(request: Request, env: Env) {
     console.error(`turn ${turnId}: could not post the answer:`, err)
     await postInThread(env, channel, threadTs, ':warning: I finished, but Slack refused my answer. Ask me to send it again.').catch(() => {})
   }
+  // What the turn cost, for a Chief of Staff's Costs page (src/usage.ts). After the answer, so it never
+  // delays it (rule 3); a failed post above is caught, so the cost is still kept.
+  await keepTurnUsage(env, { turnId, channel, threadTs, ok: body.ok === true, costUsd: body.costUsd, models: body.models })
   // AFTER the answer, never before: deleting first would show a finished turn with no answer.
   if (claim.statusTs) await deleteMessage(env, channel, claim.statusTs)
   const doneEmoji = endsWithQuestion(text) ? QUESTION_EMOJI : DONE_EMOJI

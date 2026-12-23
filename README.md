@@ -556,7 +556,8 @@ Chief of Staff can count the bot beside its own Claude use. Without `?since=` it
 The rules are in `src/usage.ts`. Each turn has `turn_id`, `channel`, `channel_name`, `thread_ts`,
 `at` (ms), `ok`, `cost_usd` (Claude Code's `total_cost_usd`: the turn's tokens at API list prices,
 whether the bot runs on a plan or an API key) and `models` (tokens and cost per model). At most 5000
-turns come back; `truncated: true` means ask again from the last `at`. It carries no prompts or
+turns come back; `truncated: true` means ask again from the last `at` (that repeats turns with the
+same `at`, so skip `turn_id`s you already have). It carries no prompts or
 replies, but it names every channel the bot works in. The same service token reads it:
 
 ```sh
