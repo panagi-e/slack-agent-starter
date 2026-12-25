@@ -285,11 +285,12 @@ async function runClaude() {
       }
       // An answer that was already finished when Stop landed is still worth delivering.
       if (final && !final.is_error) {
-        return resolve({ ok: true, text: final.result ?? '', costUsd: final.total_cost_usd })
+        return resolve({ ok: true, text: final.result ?? '', costUsd: final.total_cost_usd, models: final.modelUsage })
       }
       if (stopped) return resolve({ ok: false, stopped: true, error: 'stopped' })
       const detail = final?.result || stderrTail.trim() || `claude exited with code ${code}`
-      resolve({ ok: false, error: detail.slice(0, 1500) })
+      // A failed turn still spent tokens: send what Claude Code counted, for the Costs page (src/usage.ts).
+      resolve({ ok: false, error: detail.slice(0, 1500), costUsd: final?.total_cost_usd, models: final?.modelUsage })
     })
   })
 }

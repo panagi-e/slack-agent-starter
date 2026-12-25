@@ -3,7 +3,7 @@ import SHELL from '../ui/page.html'
 import STYLE from '../ui/style.css'
 import TRANSCRIPT_JS from '../ui/transcript.js'
 import { boardLimit, buildBoard } from './board.ts'
-import { accessIdentity, SERVICE_TOKEN_ROUTE, serviceTokenAllows } from './access.ts'
+import { accessIdentity, SERVICE_TOKEN_ROUTES, serviceTokenAllows } from './access.ts'
 import { deleteChannelSecret, listChannels, putChannelSecret, setChannelModel, setWatched } from './channel-store.ts'
 import { isChannelId } from './channels.ts'
 import { recentThreads, threadTranscripts } from './db.ts'
@@ -14,6 +14,7 @@ import { openFollows } from './pr-follow-store.ts'
 import { createRoutine, deleteRoutine, listRoutines, listRuns, setRoutineStatus, updateRoutine } from './routine-store.ts'
 import { isRoutineId } from './routines.ts'
 import { isPublicChannel } from './search.ts'
+import { usageFeed, usageSince } from './usage.ts'
 import { channelInfo, slackApi } from './slack.ts'
 import { repairPage } from './status-repair.ts'
 import { threadStub } from './thread-stub.ts'
@@ -25,6 +26,7 @@ import { checkUiChannel, checkUiRoutine, checkWrite, isThreadTs, isTranscriptKey
  *
  *   /ui/                 recent threads           GET  /ui/api/threads
  *                        the board (no page)      GET  /ui/api/board?limit=  (src/board.ts)
+ *                        turn costs (no page)     GET  /ui/api/usage?since=  (src/usage.ts)
  *   /ui/follow?channel=&thread=   a thread's transcript: its R2 backups and the live turn
  *                                                 GET  /ui/api/follow, /ui/api/transcript
  *   /ui/routines         every routine            GET/POST /ui/api/routines, GET /ui/api/routines/runs
@@ -52,9 +54,9 @@ export async function uiRoute(request: Request, env: Env): Promise<Response> {
     console.warn(`ui refused ${url.pathname}: ${who.error}`)
     return isApi ? json({ ok: false, error: who.error }, who.status) : new Response(`${who.error}\n`, { status: who.status, headers: uiHeaders('text/plain; charset=utf-8') })
   }
-  // Rule 4 in src/access.ts: a service token reads the board and nothing else.
+  // Rule 4 in src/access.ts: a service token reads the board and the usage feed, nothing else.
   if (!serviceTokenAllows(who.identity, request.method, url.pathname)) {
-    const error = `An Access service token may only GET ${SERVICE_TOKEN_ROUTE}.`
+    const error = `An Access service token may only GET ${SERVICE_TOKEN_ROUTES.join(' or ')}.`
     console.warn(`ui refused ${request.method} ${url.pathname}: service token ${who.identity.email}`)
     return isApi ? json({ ok: false, error }, 403) : new Response(`${error}\n`, { status: 403, headers: uiHeaders('text/plain; charset=utf-8') })
   }
@@ -102,6 +104,12 @@ async function api(request: Request, env: Env, url: URL, email: string): Promise
           ),
         )
         return json({ ok: true, items: buildBoard(threads, views, prs, uiOrigin(env)) })
+      }
+      case '/usage': {
+        // What each turn cost, for a Chief of Staff's Costs page (src/usage.ts).
+        const since = usageSince(q.get('since'), Date.now())
+        if (since === null) return json({ ok: false, error: 'give ?since=<ms since the epoch>' }, 400)
+        return json({ ok: true, ...(await usageFeed(env, since)) })
       }
       case '/follow': {
         const channel = q.get('channel') ?? ''

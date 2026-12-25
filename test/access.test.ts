@@ -113,11 +113,14 @@ test('rule 4: a service token (no email, a common_name) is marked as one; a pers
   assert.deepEqual(both, { ok: true, identity: { email: 'me@example.com', service: false } })
 })
 
-test('rule 4: a service token may only GET /ui/api/board; a person may do anything', () => {
+test('rule 4: a service token may only GET /ui/api/board and /ui/api/usage; a person may do anything', () => {
   const svc = { email: 'fakeclientid.access', service: true }
   assert.equal(serviceTokenAllows(svc, 'GET', '/ui/api/board'), true)
+  assert.equal(serviceTokenAllows(svc, 'GET', '/ui/api/usage'), true)
   for (const [method, path] of [
     ['POST', '/ui/api/board'],
+    ['POST', '/ui/api/usage'],
+    ['GET', '/ui/api/usage/'],
     ['GET', '/ui/api/threads'],
     ['GET', '/ui/api/transcript'],
     ['GET', '/ui/api/channels'],
