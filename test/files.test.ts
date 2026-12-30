@@ -6,6 +6,8 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { signCallbackToken, verifyCallbackToken } from '../src/callback-token.ts'
 import {
+  canvasFallbackComment,
+  canvasFileName,
   canvasLinkText,
   checkCanvas,
   checkUpload,
@@ -179,4 +181,22 @@ test('the upload and canvas doors take the thread from the tools token, never th
   assert.match(door, /verifyFileGrant\(env\.CALLBACK_SECRET, grant\)/)
   assert.match(door, /fileSharedIn\(file, channel\)/)
   assert.doesNotMatch(door, /searchParams|request\.json/)
+})
+
+test('a refused canvas becomes a Markdown file named from its title', () => {
+  assert.equal(canvasFileName('Launch plan: Q1!'), 'launch-plan-q1.md')
+  assert.equal(canvasFileName('???'), 'canvas.md')
+  assert.ok(canvasFileName('x'.repeat(300)).length <= 83)
+  assert.equal(
+    canvasFallbackComment('slack canvases.create: free_teams_cannot_create_standalone_canvases'),
+    'Slack would not make a canvas here (canvases.create: free_teams_cannot_create_standalone_canvases), so here it is as a Markdown file.',
+  )
+})
+
+test('the canvas door falls back to a file upload in the same thread when Slack refuses', () => {
+  const index = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'index.ts'), 'utf8')
+  const start = index.indexOf('async function sandboxCanvas')
+  const door = index.slice(start, index.indexOf('\n}\n', start))
+  assert.match(door, /catch \(err\)[\s\S]*uploadToThread\(env, \{\s*channel,\s*threadTs,/)
+  assert.match(door, /fallback: 'file'/)
 })

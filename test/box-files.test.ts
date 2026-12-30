@@ -190,6 +190,15 @@ test('upload sends the bytes with the tools token and encoded names, and no chan
   assert.deepEqual(JSON.parse(String(calls[1].init.body)), { turnId: 't1', title: 'Plan', markdown: '# Plan' })
 })
 
+test('the canvas tool says when Slack refused and the Markdown went up as a file', async () => {
+  const env = { AGENT_API_URL: 'https://w.example', AGENT_TOOLS_TOKEN: 'tok', TURN_ID: 't1' }
+  const dir = mkdtempSync(join(tmpdir(), 'tools-'))
+  writeFileSync(join(dir, 'a.md'), '# A')
+  const fellBack = async () => Response.json({ ok: true, permalink: 'https://s/f', fallback: 'file', reason: 'slack canvases.create: free_teams_cannot_create_standalone_canvases' })
+  const out = await run({ command: 'canvas', path: join(dir, 'a.md'), title: 'A' }, { env, fetchImpl: fellBack })
+  assert.match(out, /would not make a canvas[\s\S]*as a file instead: https:\/\/s\/f/)
+})
+
 test('the tools say why when the Worker refuses, and refuse to run outside a turn', async () => {
   const env = { AGENT_API_URL: 'https://w.example', AGENT_TOOLS_TOKEN: 'tok', TURN_ID: 't1' }
   const dir = mkdtempSync(join(tmpdir(), 'tools-'))
