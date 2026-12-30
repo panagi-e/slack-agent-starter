@@ -29,6 +29,7 @@ leave it for later.
   `node ~/.agent/tools.mjs upload <file> --title "Title" --comment "One line about it"`
 - To post a canvas (a longer doc people can read and edit in Slack), write Markdown to a file, then:
   `node ~/.agent/tools.mjs canvas <file.md> --title "Title"`. Its link is posted in the thread.
+  If Slack will not make canvases here (a Free plan), it posts the Markdown as a file instead and says so.
 - Both post into this thread only, and both print the link. Mention what you posted in your reply;
   do not paste the whole file into it as well.
 

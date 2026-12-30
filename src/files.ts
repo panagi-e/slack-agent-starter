@@ -233,6 +233,20 @@ export function canvasLinkText(title: string, permalink: string | null) {
   return permalink ? `:page_facing_up: Canvas: <${permalink}|${safe}>` : `:page_facing_up: I made a canvas, "${safe}", but Slack gave me no link to it.`
 }
 
+/**
+ * When Slack will not make a canvas (a Free workspace cannot make standalone ones), the same Markdown
+ * is posted as a file instead, so the work still lands in the thread. Its name comes from the title.
+ */
+export function canvasFileName(title: string) {
+  const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80)
+  return `${slug || 'canvas'}.md`
+}
+
+/** The line posted with that file, saying why it is a file and not a canvas. */
+export function canvasFallbackComment(reason: string) {
+  return `Slack would not make a canvas here (${reason.replace(/^slack /, '')}), so here it is as a Markdown file.`
+}
+
 /** A title is free text; only control characters go, and it is kept to one line. */
 function cleanTitle(title: string | null) {
   return (title ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 200)

@@ -69,7 +69,7 @@ export const HELP = {
   ],
   canvas: [
     'canvas <markdown-file> --title "Title"',
-    'Use when: the answer is a long doc people will read or edit. Posts its link in this thread.',
+    'Use when: the answer is a long doc people will read or edit. Posts its link in this thread (as a Markdown file if Slack refuses canvases).',
     'Example: node ~/.agent/tools.mjs canvas plan.md --title "Launch plan"',
   ],
   search: [
@@ -460,6 +460,9 @@ export async function run(cmd, { env = process.env, fetchImpl = fetch } = {}) {
   })
   const out = await answer(res)
   if (cmd.json) return asJson(out)
+  if (out.fallback === 'file') {
+    return `Slack would not make a canvas (${out.reason}), so the Markdown was posted in the thread as a file instead${out.permalink ? `: ${out.permalink}` : '.'}`
+  }
   return `Made the canvas and posted its link in the thread${out.permalink ? `: ${out.permalink}` : '.'}`
 }
 

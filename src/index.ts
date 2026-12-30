@@ -3,7 +3,7 @@ import { channelSettings } from './channel-store.ts'
 import { contextFromInfo, startsWatchedThread, watchedByName, watchPrefixes } from './channels.ts'
 import { recordTranscript } from './db.ts'
 import type { Env } from './env.ts'
-import { canvasLinkText, checkCanvas, checkUpload, downloadHeaders, filesFromEvent, fileSharedIn, hostedOutsideSlack, looksLikeSignInPage, MAX_FILE_BYTES, verifyFileGrant } from './files.ts'
+import { canvasFallbackComment, canvasFileName, canvasLinkText, checkCanvas, checkUpload, downloadHeaders, filesFromEvent, fileSharedIn, hostedOutsideSlack, looksLikeSignInPage, MAX_FILE_BYTES, verifyFileGrant } from './files.ts'
 import { codeChannelAction } from './code-channel-door.ts'
 import { checkCodeChannelAction, isContextRoot } from './code-channels.ts'
 import { checkPush, MAX_TOTAL_BYTES } from './memory.ts'
@@ -536,7 +536,11 @@ async function sandboxUpload(request: Request, env: Env) {
   }
 }
 
-/** A canvas from Claude (box/tools.mjs canvas): made, shared with the channel, linked in the thread. */
+/**
+ * A canvas from Claude (box/tools.mjs canvas): made, shared with the channel, linked in the thread.
+ * If Slack refuses the canvas (a Free workspace cannot make standalone canvases), the same Markdown
+ * is uploaded into the thread as a file instead, and the answer says so (`fallback: 'file'`).
+ */
 async function sandboxCanvas(request: Request, env: Env) {
   const body = (await request.json().catch(() => null)) as { turnId?: string } | null
   const token = request.headers.get('authorization')?.replace(/^Bearer\s+/i, '')
@@ -554,8 +558,24 @@ async function sandboxCanvas(request: Request, env: Env) {
     console.log(`turn ${turnId} made a canvas`)
     return Response.json({ ok: true, permalink })
   } catch (err) {
-    console.error(`turn ${turnId}: canvas failed:`, err)
-    return Response.json({ ok: false, error: (err as Error).message }, { status: 502 })
+    const reason = (err as Error).message
+    console.error(`turn ${turnId}: canvas failed, posting it as a file:`, err)
+    try {
+      const bytes = new TextEncoder().encode(checked.markdown).buffer as ArrayBuffer
+      const permalink = await uploadToThread(env, {
+        channel,
+        threadTs,
+        bytes,
+        filename: canvasFileName(checked.title),
+        title: checked.title,
+        comment: canvasFallbackComment(reason),
+      })
+      console.log(`turn ${turnId} posted a canvas as a file`)
+      return Response.json({ ok: true, permalink, fallback: 'file', reason })
+    } catch (err2) {
+      console.error(`turn ${turnId}: canvas file fallback failed too:`, err2)
+      return Response.json({ ok: false, error: `${reason}; posting it as a file failed too: ${(err2 as Error).message}` }, { status: 502 })
+    }
   }
 }
 
