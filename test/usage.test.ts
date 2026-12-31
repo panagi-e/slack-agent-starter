@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { checkCost, checkModels, DEFAULT_SINCE_MS, MAX_MODELS, recordTurnUsage, USAGE_LIMIT, usageFeed, usageSince } from '../src/usage.ts'
+import { checkCost, checkModels, DEFAULT_SINCE_MS, MAX_MODELS, PRUNE_EVERY_MIN, publicChannelName, pruneDue, pruneTurnUsage, recordTurnUsage, USAGE_KEEP_MS, USAGE_LIMIT, usageFeed, usageSince } from '../src/usage.ts'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -115,4 +115,50 @@ test('the sandbox sends Claude Code modelUsage with the answer and with a failur
   const src = readFileSync(join(root, 'box', 'run-turn.mjs'), 'utf8')
   assert.match(src, /ok: true, text: final\.result \?\? '', costUsd: final\.total_cost_usd, models: final\.modelUsage/)
   assert.match(src, /ok: false, error: detail\.slice\(0, 1500\), costUsd: final\?\.total_cost_usd, models: final\?\.modelUsage/)
+})
+
+test('rule 4: only a channel Slack calls public is named; private channels, DMs and unknowns are null', () => {
+  assert.equal(publicChannelName({ name: 'proj-cos', is_channel: true, is_private: false }), 'proj-cos')
+  assert.equal(publicChannelName({ name: 'secret-plans', is_channel: true, is_private: true }), null)
+  assert.equal(publicChannelName({ name: 'secret-plans', is_channel: true }), null, 'no is_private flag is not public')
+  assert.equal(publicChannelName({ name: 'old-group', is_channel: true, is_private: false, is_group: true }), null)
+  assert.equal(publicChannelName({ name: 'mpdm-a--b', is_channel: true, is_private: false, is_mpim: true }), null)
+  assert.equal(publicChannelName({ id: 'D1', is_im: true, is_private: false }), null)
+  assert.equal(publicChannelName({ is_channel: true, is_private: false }), null, 'no name')
+  assert.equal(publicChannelName({ name: '', is_channel: true, is_private: false }), null)
+  assert.equal(publicChannelName(null), null)
+  assert.equal(publicChannelName(undefined), null)
+})
+
+test('rule 4: the callback names a channel only through publicChannelName, never the plain name lookup', () => {
+  const body = readFileSync(join(root, 'src', 'index.ts'), 'utf8')
+  const keep = body.slice(body.indexOf('async function keepTurnUsage'))
+  const fn = keep.slice(0, keep.indexOf('\n}\n'))
+  assert.match(fn, /channel_name: publicChannelName\(info\)/)
+  assert.doesNotMatch(fn, /channelName\(env/)
+})
+
+test('rule 5: the prune deletes rows older than USAGE_KEEP_MS and keeps the rest', async () => {
+  const { env } = fakeD1()
+  const now = 1_766_400_000_000
+  await recordTurnUsage(env, turn('old', now - USAGE_KEEP_MS - 1))
+  await recordTurnUsage(env, turn('edge', now - USAGE_KEEP_MS))
+  await recordTurnUsage(env, turn('new', now - 1000))
+  await pruneTurnUsage(env, now)
+  assert.deepEqual((await usageFeed(env, 0)).turns.map((t) => t.turn_id), ['edge', 'new'])
+  await pruneTurnUsage(env, now)
+  assert.equal((await usageFeed(env, 0)).turns.length, 2, 'running it again changes nothing')
+})
+
+test('rule 5: rows outlive the feed default window, and the prune runs once an hour from the Cron Trigger', () => {
+  assert.ok(USAGE_KEEP_MS > DEFAULT_SINCE_MS)
+  assert.equal(PRUNE_EVERY_MIN, 60)
+  const hour = 1_766_400_000_000 - (1_766_400_000_000 % 3_600_000)
+  assert.equal(pruneDue(hour), true)
+  assert.equal(pruneDue(hour + 60_000), false)
+  assert.equal(pruneDue(hour + 59 * 60_000), false)
+  const body = readFileSync(join(root, 'src', 'index.ts'), 'utf8')
+  const sched = body.slice(body.indexOf('async scheduled('), body.indexOf('satisfies ExportedHandler'))
+  assert.match(sched, /if \(pruneDue\(controller\.scheduledTime\)\) optional\.push\(\['usage-prune', pruneTurnUsage\(env, controller\.scheduledTime\)\]\)/)
+  assert.match(sched, /Promise\.allSettled/)
 })

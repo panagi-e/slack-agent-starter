@@ -1,5 +1,6 @@
 import { dbAll, dbRun } from './db.ts'
 import type { Env } from './env.ts'
+import { isPublicChannel } from './search.ts'
 
 /**
  * What each turn cost, for a Chief of Staff's Costs page. The sandbox sends Claude Code's own
@@ -14,14 +15,23 @@ import type { Env } from './env.ts'
  *    retried callback never counts a turn twice.
  * 3. KEEPING IT NEVER COSTS THE ANSWER. It runs after the answer is posted; a failed write is logged
  *    and the turn goes on (that turn's cost is then lost: retries stop at the claim).
- * 4. THE FEED CARRIES NO TEXT. Ids, the channel's name, times and numbers: no prompts, no replies.
- *    It still names every channel the bot works in, private ones included.
+ * 4. THE FEED CARRIES NO TEXT. Ids, times and numbers: no prompts, no replies. It names a
+ *    channel only when Slack calls it public (`publicChannelName`, the same check as search);
+ *    a private channel, a DM, a group DM or a channel Slack would not describe is kept with its
+ *    id and a null name, so the feed never says what a private channel is called.
+ * 5. ROWS ARE KEPT FOR USAGE_KEEP_MS (60 days), then the hourly sweep deletes them
+ *    (`pruneTurnUsage`). That is well past the feed's 35-day default window, so a Costs page that
+ *    misses a few weeks still catches up; a reader that wants longer keeps its own summary.
  */
 
 export const MAX_MODELS = 8
 export const USAGE_LIMIT = 5000
 /** With no ?since=, the feed starts this long ago. */
 export const DEFAULT_SINCE_MS = 35 * 24 * 3600_000
+/** Rule 5: a turn's row is deleted this long after the turn ended. */
+export const USAGE_KEEP_MS = 60 * 24 * 3600_000
+/** Rule 5: the prune runs on the Cron Trigger's first minute of each hour. */
+export const PRUNE_EVERY_MIN = 60
 
 export interface ModelUsage {
   input: number
@@ -80,6 +90,13 @@ export function checkModels(v: unknown): Record<string, ModelUsage> | null {
     }
   }
   return Object.keys(out).length ? out : null
+}
+
+/** Rule 4: the channel's name if Slack calls it public (a conversations.info object), else null. */
+export function publicChannelName(info: Record<string, unknown> | null | undefined): string | null {
+  if (!isPublicChannel(info)) return null
+  const name = info?.name
+  return typeof name === 'string' && name ? name : null
 }
 
 /** Rule 2: keeps one turn's cost; a second call for the same turn changes nothing. */
@@ -143,4 +160,14 @@ export async function usageFeed(env: Pick<Env, 'DB'>, since: number): Promise<{ 
     }
   })
   return { turns, truncated: rows.length > USAGE_LIMIT }
+}
+
+/** Rule 5: is this Cron Trigger minute (its planned `scheduledTime`) the hourly prune's? */
+export function pruneDue(scheduledTime: number) {
+  return Math.floor(scheduledTime / 60_000) % PRUNE_EVERY_MIN === 0
+}
+
+/** Rule 5: deletes the rows of turns that ended more than USAGE_KEEP_MS before `now`. */
+export async function pruneTurnUsage(env: Pick<Env, 'DB'>, now: number) {
+  await dbRun(env, 'DELETE FROM turn_usage WHERE created_at < ?', now - USAGE_KEEP_MS)
 }

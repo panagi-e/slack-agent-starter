@@ -29,7 +29,7 @@ import { threadStub } from './thread-state.ts'
 import { checkTranscriptSize, transcriptKey } from './transcripts.ts'
 import { checkLiveEntries } from './live.ts'
 import { publishHome, uiRoute } from './ui-routes.ts'
-import { checkCost, checkModels, recordTurnUsage } from './usage.ts'
+import { checkCost, checkModels, publicChannelName, pruneDue, pruneTurnUsage, recordTurnUsage } from './usage.ts'
 import { uiOrigin } from './ui.ts'
 import { DONE_EMOJI, FAILED_EMOJI, MIDTURN_EMOJI, QUESTION_EMOJI, QUEUED_EMOJI, runTurnJob, setThreadStatus, STOPPED_EMOJI, threadStatusEmoji, topStatusIsOurs, WORKING_EMOJI, type TurnJob } from './turn.ts'
 
@@ -64,7 +64,8 @@ export { ThreadState } from './thread-state.ts'
  *   POST /sandbox/wakes     Claude setting, listing or cancelling one-off wakes for ITS thread
  *                           (src/wakes.ts), same tools token.
  *   scheduled               The Cron Trigger, every minute: fires due routines (src/routine-fire.ts)
- *                           and wakes the threads of followed PRs (src/pr-follow-fire.ts).
+ *                           and wakes the threads of followed PRs (src/pr-follow-fire.ts); hourly,
+ *                           deletes old turn costs (src/usage.ts rule 5).
  *
  * Plus the thread's alarm (src/thread-state.ts), which pauses quiet sandboxes.
  */
@@ -107,9 +108,12 @@ export default {
   async scheduled(controller: ScheduledController, env: Env) {
     // Each sweep catches its own errors, so one never stops the other.
     // Every RECONCILE_EVERY_MIN minutes, also catch merged/closed PRs the webhook missed.
-    const reconcile = reconcileDue(controller.scheduledTime) ? [reconcileFollows(env)] : []
-    const names = ['routines', 'pr-follows', 'wakes', 'reconcile']
-    const results = await Promise.allSettled([sweepRoutines(env), sweepPrFollows(env), sweepWakes(env), ...reconcile])
+    // Once an hour, delete turn costs older than USAGE_KEEP_MS (rule 5 in src/usage.ts).
+    const optional: [string, Promise<unknown>][] = []
+    if (reconcileDue(controller.scheduledTime)) optional.push(['reconcile', reconcileFollows(env)])
+    if (pruneDue(controller.scheduledTime)) optional.push(['usage-prune', pruneTurnUsage(env, controller.scheduledTime)])
+    const names = ['routines', 'pr-follows', 'wakes', ...optional.map(([n]) => n)]
+    const results = await Promise.allSettled([sweepRoutines(env), sweepPrFollows(env), sweepWakes(env), ...optional.map(([, p]) => p)])
     // allSettled keeps one failure from stopping the rest, but it must not hide it.
     results.forEach((r, i) => {
       if (r.status === 'rejected') console.error(`scheduled: ${names[i]} sweep failed:`, r.reason)
@@ -362,11 +366,12 @@ async function sandboxCallback(request: Request, env: Env) {
 
 async function keepTurnUsage(env: Env, t: { turnId: string; channel: string; threadTs: string; ok: boolean; costUsd: unknown; models: unknown }) {
   try {
-    const name = await channelName(env, t.channel).catch(() => undefined)
+    // Rule 4 in src/usage.ts: a name only for a channel Slack calls public; never a private one's.
+    const info = await channelInfo(env, t.channel).catch(() => null)
     await recordTurnUsage(env, {
       turn_id: t.turnId,
       channel: t.channel,
-      channel_name: name ?? null,
+      channel_name: publicChannelName(info),
       thread_ts: t.threadTs,
       at: Date.now(),
       ok: t.ok,
