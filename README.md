@@ -558,7 +558,10 @@ The rules are in `src/usage.ts`. Each turn has `turn_id`, `channel`, `channel_na
 whether the bot runs on a plan or an API key) and `models` (tokens and cost per model). At most 5000
 turns come back; `truncated: true` means ask again from the last `at` (that repeats turns with the
 same `at`, so skip `turn_id`s you already have). It carries no prompts or
-replies, but it names every channel the bot works in. The same service token reads it:
+replies. `channel_name` is set only for a channel Slack calls public; a private channel, a DM or a
+group DM comes with its id and `channel_name: null`, so the feed never says what a private channel is
+called. Rows are kept for 60 days (`USAGE_KEEP_MS`), then an hourly sweep deletes them: a Costs page
+that wants a longer history keeps its own summary. The same service token reads it:
 
 ```sh
 curl -s "https://<UI_HOST>/ui/api/usage?since=$(( ($(date +%s) - 7*86400) * 1000 ))" \
